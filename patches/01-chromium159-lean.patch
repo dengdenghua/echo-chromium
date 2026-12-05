@@ -1,0 +1,399 @@
+diff --git a/build/config/compiler/BUILD.gn b/build/config/compiler/BUILD.gn
+index 8c3aaebd9c..4ff83ec8be 100644
+--- a/build/config/compiler/BUILD.gn
++++ b/build/config/compiler/BUILD.gn
+@@ -2670,17 +2670,25 @@ config("default_stack_frames") {
+ # [2]: https://crrev.com/c/5447532
+ config("optimize") {
+   if (is_win) {
+-    # clang-cl's /O2 corresponds to clang's -O3, and really want -O2 for
+-    # consistency with the other platforms.
+-    cflags = [
+-               "/O2",
+-               "/clang:-O2",
+-             ] + common_optimize_on_cflags
++    if (optimize_for_size) {
++      cflags = [
++                 "/O1",
++                 "/clang:-Oz",
++               ] + common_optimize_on_cflags
++      rustflags = [ "-Copt-level=z" ]
++    } else {
++      # clang-cl's /O2 corresponds to clang's -O3, and really want -O2 for
++      # consistency with the other platforms.
++      cflags = [
++                 "/O2",
++                 "/clang:-O2",
++               ] + common_optimize_on_cflags
+ 
+-    # The `-O3` for clang turns on extra optimizations compared to the standard
+-    # `-O2`. But for rust, `-Copt-level=3` is the default and is thus reliable
+-    # to use.
+-    rustflags = [ "-Copt-level=3" ]
++      # The `-O3` for clang turns on extra optimizations compared to the standard
++      # `-O2`. But for rust, `-Copt-level=3` is the default and is thus reliable
++      # to use.
++      rustflags = [ "-Copt-level=3" ]
++    }
+   } else if (optimize_for_size || is_chromeos) {
+     # Favor size over speed.
+     # -Os in clang is more of a size-conscious -O2 than "size at any cost"
+diff --git a/chrome/browser/enterprise/data_protection/BUILD.gn b/chrome/browser/enterprise/data_protection/BUILD.gn
+index 85c56c4126..9db5e33f61 100644
+--- a/chrome/browser/enterprise/data_protection/BUILD.gn
++++ b/chrome/browser/enterprise/data_protection/BUILD.gn
+@@ -54,7 +54,8 @@ source_set("unit_tests") {
+     deps += [ "//components/enterprise/connectors/core:cloud_content_scanning" ]
+   }
+ 
+-  if (enable_extensions && enterprise_local_content_analysis) {
++  if (enable_extensions && enterprise_local_content_analysis &&
++      enable_print_preview) {
+     sources += [ "print_utils_unittest.cc" ]
+     deps += [ "//chrome/browser/printing:test_support" ]
+   }
+diff --git a/chrome/browser/glic/BUILD.gn b/chrome/browser/glic/BUILD.gn
+index b6a2f1e026..b1dfe8ca05 100644
+--- a/chrome/browser/glic/BUILD.gn
++++ b/chrome/browser/glic/BUILD.gn
+@@ -1418,7 +1418,6 @@ if (!is_android) {
+       "//chrome/browser/actor:tools_test_support",
+       "//chrome/browser/autofill",
+       "//chrome/browser/background/glic",
+-      "//chrome/browser/compose",
+       "//chrome/browser/contextual_tasks:ui",
+       "//chrome/browser/devtools:test_support",
+       "//chrome/browser/download:test_support",
+@@ -1459,6 +1458,9 @@ if (!is_android) {
+         "//pdf:features",
+       ]
+     }
++    if (enable_compose) {
++      deps += [ "//chrome/browser/compose" ]
++    }
+     if (use_ozone) {
+       deps += [ "//ui/ozone" ]
+     }
+diff --git a/chrome/browser/guest_view/BUILD.gn b/chrome/browser/guest_view/BUILD.gn
+index 7c4b2f1f25..27430c0fcb 100644
+--- a/chrome/browser/guest_view/BUILD.gn
++++ b/chrome/browser/guest_view/BUILD.gn
+@@ -5,6 +5,7 @@
+ import("//components/captive_portal/core/features.gni")
+ import("//components/guest_view/buildflags/buildflags.gni")
+ import("//extensions/buildflags/buildflags.gni")
++import("//printing/buildflags/buildflags.gni")
+ 
+ assert(enable_guest_view)
+ 
+@@ -110,9 +111,7 @@ if (!is_android && enable_extensions) {
+ 
+     deps = [
+       "//chrome/browser/extensions:test_support",
+-      "//chrome/browser/printing:test_support",
+       "//chrome/browser/profiles:profile",
+-      "//chrome/browser/ui/webui/print_preview",
+       "//chrome/test:test_support",
+       "//components/guest_view/browser",
+       "//components/guest_view/browser:test_support",
+@@ -127,6 +126,13 @@ if (!is_android && enable_extensions) {
+       "//net:test_support",
+       "//testing/gtest",
+     ]
++
++    if (enable_print_preview) {
++      deps += [
++        "//chrome/browser/printing:test_support",
++        "//chrome/browser/ui/webui/print_preview",
++      ]
++    }
+   }
+ 
+   source_set("interactive_ui_tests") {
+diff --git a/chrome/browser/pdf/BUILD.gn b/chrome/browser/pdf/BUILD.gn
+index 96d6164e6b..8bbe814db5 100644
+--- a/chrome/browser/pdf/BUILD.gn
++++ b/chrome/browser/pdf/BUILD.gn
+@@ -264,10 +264,10 @@ if (!is_android) {
+ 
+       if (enable_printing) {
+         sources += [ "pdf_extension_printing_test.cc" ]
+-        deps += [
+-          "//chrome/browser/printing",
+-          "//chrome/browser/printing:test_support",
+-        ]
++        deps += [ "//chrome/browser/printing" ]
++        if (enable_print_preview) {
++          deps += [ "//chrome/browser/printing:test_support" ]
++        }
+ 
+         if (is_chromeos) {
+           deps += [ "//chrome/browser/ash/printing:test_support" ]
+diff --git a/chrome/browser/renderer_context_menu/BUILD.gn b/chrome/browser/renderer_context_menu/BUILD.gn
+index 691b776eb8..5eb8757465 100644
+--- a/chrome/browser/renderer_context_menu/BUILD.gn
++++ b/chrome/browser/renderer_context_menu/BUILD.gn
+@@ -2,6 +2,7 @@
+ # Use of this source code is governed by a BSD-style license that can be
+ # found in the LICENSE file.
+ 
++import("//components/compose/features.gni")
+ import("//components/spellcheck/spellcheck_build_features.gni")
+ import("//extensions/buildflags/buildflags.gni")
+ import("//pdf/features.gni")
+@@ -121,7 +122,6 @@ source_set("impl") {
+       "//chrome/browser/apps/app_service",
+       "//chrome/browser/apps/platform_apps",
+       "//chrome/browser/autocomplete",
+-      "//chrome/browser/compose",
+       "//chrome/browser/context_hub",
+       "//chrome/browser/contextual_tasks",
+       "//chrome/browser/custom_handlers",
+@@ -204,6 +204,10 @@ source_set("impl") {
+     if (enable_printing) {
+       deps += [ "//chrome/browser/printing" ]
+     }
++
++    if (enable_compose) {
++      deps += [ "//chrome/browser/compose" ]
++    }
+   }
+ 
+   if (is_chromeos) {
+@@ -288,9 +292,11 @@ static_library("test_support") {
+     ]
+     public_deps += [ "//extensions/buildflags" ]
+     deps += [
+-      "//chrome/browser/compose",
+       "//chrome/browser/indigo",
+     ]
++    if (enable_compose) {
++      deps += [ "//chrome/browser/compose" ]
++    }
+   }
+ 
+   if (is_chromeos) {
+@@ -407,7 +413,6 @@ if (!is_android) {
+       ":test_support",
+       "//base/test:test_support",
+       "//chrome/browser",
+-      "//chrome/browser/compose:test_support",
+       "//chrome/browser/context_hub",
+       "//chrome/browser/contextual_tasks",
+       "//chrome/browser/devtools",
+@@ -469,6 +474,9 @@ if (!is_android) {
+     if (enable_pdf) {
+       deps += [ "//chrome/browser/pdf:pdf_extension_test_base" ]
+     }
++    if (enable_compose) {
++      deps += [ "//chrome/browser/compose:test_support" ]
++    }
+   }
+ 
+   source_set("interactive_ui_tests") {
+diff --git a/chrome/browser/resources/pdf/pdf_viewer.ts b/chrome/browser/resources/pdf/pdf_viewer.ts
+index f4948cfcbf..833546aff5 100644
+--- a/chrome/browser/resources/pdf/pdf_viewer.ts
++++ b/chrome/browser/resources/pdf/pdf_viewer.ts
+@@ -154,6 +154,7 @@ function hasFixedCtrlModifierOnly(e: KeyboardEvent): boolean {
+   return e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey;
+ }
+ 
++// <if expr="enable_pdf_ink2">
+ // Like hasCtrlModifierOnly(), but allow the shift modifier.
+ function hasCtrlModifierMaybeWithShift(e: KeyboardEvent): boolean {
+   let metaModifier = e.metaKey;
+@@ -162,6 +163,7 @@ function hasCtrlModifierMaybeWithShift(e: KeyboardEvent): boolean {
+   // </if>
+   return hasCtrlModifier(e) && !e.altKey && !metaModifier;
+ }
++// </if>
+ 
+ const LOCAL_STORAGE_SIDENAV_COLLAPSED_KEY: string = 'sidenavCollapsed';
+ 
+@@ -2046,7 +2048,12 @@ export class PdfViewerElement extends PdfViewerBaseElement {
+     PdfViewerPrivateProxyImpl.getInstance().glicSummarize();
+   }
+ 
++  // <if expr="enable_pdf_ink2">
+   protected async onPrint_() {
++  // </if>
++  // <if expr="not enable_pdf_ink2">
++  protected onPrint_() {
++  // </if>
+     record(UserAction.PRINT);
+     assert(this.currentController);
+     // <if expr="enable_pdf_ink2">
+diff --git a/chrome/browser/ui/tabs/BUILD.gn b/chrome/browser/ui/tabs/BUILD.gn
+index ef685bab09..9ef468e66d 100644
+--- a/chrome/browser/ui/tabs/BUILD.gn
++++ b/chrome/browser/ui/tabs/BUILD.gn
+@@ -825,11 +825,10 @@ if (!is_android) {
+       ]
+     }
+ 
++    deps += [ "//components/autofill/content/browser" ]
++
+     if (enable_compose) {
+-      deps += [
+-        "//chrome/browser/compose",
+-        "//components/autofill/content/browser",
+-      ]
++      deps += [ "//chrome/browser/compose" ]
+     }
+ 
+     if (enable_extensions_core) {
+diff --git a/chrome/browser/ui/tabs/tab_features.cc b/chrome/browser/ui/tabs/tab_features.cc
+index aaef65951a..27626cb31e 100644
+--- a/chrome/browser/ui/tabs/tab_features.cc
++++ b/chrome/browser/ui/tabs/tab_features.cc
+@@ -344,10 +344,10 @@
+ #include "components/captive_portal/content/captive_portal_tab_helper.h"
+ #endif
+ 
++#include "components/autofill/content/browser/content_autofill_client.h"
+ #include "components/compose/buildflags.h"
+ #if BUILDFLAG(ENABLE_COMPOSE)
+ #include "chrome/browser/compose/chrome_compose_client.h"
+-#include "components/autofill/content/browser/content_autofill_client.h"
+ #endif
+ 
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+diff --git a/chrome/browser/ui/views/user_education/BUILD.gn b/chrome/browser/ui/views/user_education/BUILD.gn
+index 7d7aedea5e..f8b2369da4 100644
+--- a/chrome/browser/ui/views/user_education/BUILD.gn
++++ b/chrome/browser/ui/views/user_education/BUILD.gn
+@@ -184,7 +184,7 @@ source_set("impl") {
+     deps += [ "//chrome/browser/ui/webui/extensions_zero_state_promo" ]
+   }
+ 
+-  if (enable_pdf_ink2) {
++  if (enable_pdf) {
+     deps += [ "//chrome/browser/pdf" ]
+   }
+ }
+diff --git a/chrome/browser/ui/views/user_education/browser_user_education_service.cc b/chrome/browser/ui/views/user_education/browser_user_education_service.cc
+index d3f9f596ff..94f42efb90 100644
+--- a/chrome/browser/ui/views/user_education/browser_user_education_service.cc
++++ b/chrome/browser/ui/views/user_education/browser_user_education_service.cc
+@@ -177,7 +177,7 @@
+ #include "chrome/browser/ui/webui/extensions_zero_state_promo/zero_state_promo_ui.h"
+ #endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+ 
+-#if BUILDFLAG(ENABLE_PDF_INK2)
++#if BUILDFLAG(ENABLE_PDF)
+ #include "chrome/browser/pdf/pdf_help_bubble_handler_factory.h"
+ #endif
+ 
+@@ -1172,6 +1172,7 @@ void MaybeRegisterChromeFeaturePromos(
+           .SetBubbleIcon(kLightbulbOutlineIcon)
+           .SetBubbleTitleText(IDS_PASSWORD_MANAGER_IPH_CREATE_SHORTCUT_TITLE)));
+ 
++#if BUILDFLAG(ENABLE_PDF)
+   // kIPHPdfGlicSummarizeFeature:
+   registry.RegisterFeature(std::move(
+       FeaturePromoSpecification::CreateForToastPromo(
+@@ -1189,6 +1190,7 @@ void MaybeRegisterChromeFeaturePromos(
+           .SetMetadata(151, "cuianthony@chromium.org",
+                        "Triggered when the PDF Viewer loads with the "
+                        "Summarize button.")));
++#endif  // BUILDFLAG(ENABLE_PDF)
+ 
+ #if BUILDFLAG(ENABLE_PDF_INK2)
+   // kIPHPdfInkSignaturesFeature:
+diff --git a/chrome/browser/ui/webui/settings/BUILD.gn b/chrome/browser/ui/webui/settings/BUILD.gn
+index 9b02231934..100a41f3c9 100644
+--- a/chrome/browser/ui/webui/settings/BUILD.gn
++++ b/chrome/browser/ui/webui/settings/BUILD.gn
+@@ -4,6 +4,7 @@
+ 
+ import("//build/config/ozone.gni")
+ import("//build/config/ui.gni")
++import("//components/compose/features.gni")
+ import("//components/signin/features.gni")
+ import("//third_party/blink/public/public_features.gni")
+ 
+@@ -222,7 +223,6 @@ source_set("impl") {
+     "//chrome/browser/bluetooth",
+     "//chrome/browser/browsing_data",
+     "//chrome/browser/browsing_data:constants",
+-    "//chrome/browser/compose",
+     "//chrome/browser/content_settings",
+     "//chrome/browser/content_settings:content_settings_util",
+     "//chrome/browser/contextual_tasks",
+@@ -385,6 +385,11 @@ source_set("impl") {
+     ]
+   }
+ 
++  deps += [ "//components/compose:buildflags" ]
++  if (enable_compose) {
++    deps += [ "//chrome/browser/compose" ]
++  }
++
+   if (is_chrome_branded) {
+     sources += [ "on_device_ai_settings_handler.cc" ]
+   }
+diff --git a/chrome/browser/ui/webui/settings/settings_ui.cc b/chrome/browser/ui/webui/settings/settings_ui.cc
+index 8b71e2d226..fb6db79dd3 100644
+--- a/chrome/browser/ui/webui/settings/settings_ui.cc
++++ b/chrome/browser/ui/webui/settings/settings_ui.cc
+@@ -21,7 +21,10 @@
+ #include "chrome/browser/browser_features.h"
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/commerce/shopping_service_factory.h"
++#include "components/compose/buildflags.h"
++#if BUILDFLAG(ENABLE_COMPOSE)
+ #include "chrome/browser/compose/compose_enabling.h"
++#endif
+ #include "chrome/browser/contextual_cueing/features.h"
+ #include "chrome/browser/contextual_tasks/contextual_tasks_context_service.h"
+ #include "chrome/browser/dictation/dictation_keyed_service.h"
+diff --git a/chrome/installer/mini_installer/chrome.release b/chrome/installer/mini_installer/chrome.release
+index 33e8546206..66e95ebc13 100644
+--- a/chrome/installer/mini_installer/chrome.release
++++ b/chrome/installer/mini_installer/chrome.release
+@@ -42,7 +42,8 @@ v8_context_snapshot.bin: %(VersionDir)s\
+ # Sub directories living in the version dir
+ #
+ Extensions\*.*: %(VersionDir)s\Extensions\
+-locales\*.pak: %(VersionDir)s\Locales
++locales\en-US.pak: %(VersionDir)s\Locales
++locales\zh-CN.pak: %(VersionDir)s\Locales
+ 
+ #
+ # VisualElements sub-dir.
+diff --git a/chrome/test/BUILD.gn b/chrome/test/BUILD.gn
+index 307358f3ad..f636e01461 100644
+--- a/chrome/test/BUILD.gn
++++ b/chrome/test/BUILD.gn
+@@ -3852,7 +3852,6 @@ if (!is_android && !is_chromeos_device) {
+       "//chrome/browser/ui/web_applications:interactive_ui_tests",
+       "//chrome/browser/ui/webui/access_code_cast:interactive_ui_tests",
+       "//chrome/browser/ui/webui/downloads:interactive_ui_tests",
+-      "//chrome/browser/ui/webui/print_preview:interactive_ui_tests",
+       "//chrome/browser/ui/webui/searchbox:interactive_ui_tests",
+       "//chrome/browser/ui/webui/settings:interactive_ui_tests",
+       "//chrome/browser/ui/webui/side_panel/customize_chrome:interactive_ui_tests",
+@@ -3874,6 +3873,10 @@ if (!is_android && !is_chromeos_device) {
+       "//ui/events:events_interactive_ui_tests",
+     ]
+ 
++    if (enable_print_preview) {
++      deps += [ "//chrome/browser/ui/webui/print_preview:interactive_ui_tests" ]
++    }
++
+     if (!is_chrome_for_testing) {
+       deps += [ "//chrome/browser/search_engine_choice:interactive_ui_tests" ]
+     }
+diff --git a/services/webnn/BUILD.gn b/services/webnn/BUILD.gn
+index e295ed45dd..29d4520db7 100644
+--- a/services/webnn/BUILD.gn
++++ b/services/webnn/BUILD.gn
+@@ -249,6 +249,7 @@ component("webnn_service") {
+     ]
+     deps += [
+       "//services/webnn/public/cpp:win",
++      "//third_party/fp16",
+       "//third_party/windows_app_sdk_headers",
+     ]
+ 

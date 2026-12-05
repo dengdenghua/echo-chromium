@@ -1,0 +1,2871 @@
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index 668ab11f76..9824ee4728 100644
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1570,6 +1570,7 @@ source_set("core") {
+       "//chrome/browser/device_api:impl",
+       "//chrome/browser/dictation",
+       "//chrome/browser/direct_sockets",
++      "//chrome/browser/ego",
+       "//chrome/browser/error_reporting",
+       "//chrome/browser/headless:command_processor",
+       "//chrome/browser/headless:headless_extra_parts",
+diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
+index 41b28743df..18b4eaafc3 100644
+--- a/chrome/browser/chrome_browser_main.cc
++++ b/chrome/browser/chrome_browser_main.cc
+@@ -164,6 +164,7 @@
+ #include "chrome/browser/apps/app_service/publishers/publisher_host_factory_impl.h"
+ #include "chrome/browser/child_module/child_module_paths.h"
+ #include "chrome/browser/child_module/features.h"
++#include "chrome/browser/ego/chrome_browser_main_extra_parts_ego.h"
+ #include "chrome/browser/headless/chrome_browser_main_extra_parts_headless.h"
+ #include "chrome/browser/profiles/delete_profile_helper.h"
+ #include "chrome/browser/resource_coordinator/tab_manager.h"
+@@ -864,6 +865,8 @@ std::unique_ptr<content::BrowserMainParts> ChromeBrowserMainParts::Create(
+ #if !BUILDFLAG(IS_ANDROID)
+   main_parts->AddParts(
+       std::make_unique<headless::ChromeBrowserMainExtraPartsHeadless>());
++  main_parts->AddParts(
++      std::make_unique<ego::ChromeBrowserMainExtraPartsEgo>());
+ #endif
+ 
+ #if BUILDFLAG(CHROME_FOR_TESTING)
+diff --git a/chrome/browser/ego/BUILD.gn b/chrome/browser/ego/BUILD.gn
+new file mode 100644
+index 0000000000..022bf8ac96
+--- /dev/null
++++ b/chrome/browser/ego/BUILD.gn
+@@ -0,0 +1,44 @@
++# Copyright 2026 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++assert(!is_android)
++
++source_set("ego") {
++  sources = [
++    "chrome_browser_main_extra_parts_ego.cc",
++    "chrome_browser_main_extra_parts_ego.h",
++    "ego_agent_overlay.cc",
++    "ego_agent_overlay.h",
++    "ego_cdp_bridge.cc",
++    "ego_cdp_bridge.h",
++    "ego_ipc_server.cc",
++    "ego_ipc_server.h",
++    "ego_snapshot_builder.cc",
++    "ego_snapshot_builder.h",
++    "ego_task_space_manager.cc",
++    "ego_task_space_manager.h",
++  ]
++
++  deps = [
++    "//base",
++    "//cc/paint",
++    "//chrome/browser:browser_process",
++    "//chrome/browser:main_extra_parts",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/profiles:profile_manager",
++    "//chrome/browser/ui/navigator",
++    "//chrome/browser/ui:browser_tabstrip",
++    "//chrome/browser/ui/browser_window",
++    "//chrome/browser/ui/tabs:tab_strip",
++    "//chrome/browser/ui/views/frame:browser_view_header",
++    "//components/permissions",
++    "//components/version_info",
++    "//content/public/browser",
++    "//skia",
++    "//ui/base",
++    "//ui/gfx",
++    "//ui/views",
++    "//url",
++  ]
++}
+diff --git a/chrome/browser/ego/chrome_browser_main_extra_parts_ego.cc b/chrome/browser/ego/chrome_browser_main_extra_parts_ego.cc
+new file mode 100644
+index 0000000000..1b6bd053f7
+--- /dev/null
++++ b/chrome/browser/ego/chrome_browser_main_extra_parts_ego.cc
+@@ -0,0 +1,26 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ego/chrome_browser_main_extra_parts_ego.h"
++
++#include "chrome/browser/ego/ego_task_space_manager.h"
++
++namespace ego {
++
++ChromeBrowserMainExtraPartsEgo::ChromeBrowserMainExtraPartsEgo() = default;
++ChromeBrowserMainExtraPartsEgo::~ChromeBrowserMainExtraPartsEgo() = default;
++
++void ChromeBrowserMainExtraPartsEgo::PostBrowserStart() {
++  manager_ = std::make_unique<EgoTaskSpaceManager>();
++  manager_->Start();
++}
++
++void ChromeBrowserMainExtraPartsEgo::PostMainMessageLoopRun() {
++  if (manager_) {
++    manager_->Shutdown();
++    manager_.reset();
++  }
++}
++
++}  // namespace ego
+diff --git a/chrome/browser/ego/chrome_browser_main_extra_parts_ego.h b/chrome/browser/ego/chrome_browser_main_extra_parts_ego.h
+new file mode 100644
+index 0000000000..3da323473c
+--- /dev/null
++++ b/chrome/browser/ego/chrome_browser_main_extra_parts_ego.h
+@@ -0,0 +1,34 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_EGO_CHROME_BROWSER_MAIN_EXTRA_PARTS_EGO_H_
++#define CHROME_BROWSER_EGO_CHROME_BROWSER_MAIN_EXTRA_PARTS_EGO_H_
++
++#include <memory>
++
++#include "chrome/browser/chrome_browser_main_extra_parts.h"
++
++namespace ego {
++
++class EgoTaskSpaceManager;
++
++class ChromeBrowserMainExtraPartsEgo : public ChromeBrowserMainExtraParts {
++ public:
++  ChromeBrowserMainExtraPartsEgo();
++  ChromeBrowserMainExtraPartsEgo(const ChromeBrowserMainExtraPartsEgo&) = delete;
++  ChromeBrowserMainExtraPartsEgo& operator=(
++      const ChromeBrowserMainExtraPartsEgo&) = delete;
++  ~ChromeBrowserMainExtraPartsEgo() override;
++
++  // ChromeBrowserMainExtraParts:
++  void PostBrowserStart() override;
++  void PostMainMessageLoopRun() override;
++
++ private:
++  std::unique_ptr<EgoTaskSpaceManager> manager_;
++};
++
++}  // namespace ego
++
++#endif  // CHROME_BROWSER_EGO_CHROME_BROWSER_MAIN_EXTRA_PARTS_EGO_H_
+diff --git a/chrome/browser/ego/ego_agent_overlay.cc b/chrome/browser/ego/ego_agent_overlay.cc
+new file mode 100644
+index 0000000000..d8fb37b023
+--- /dev/null
++++ b/chrome/browser/ego/ego_agent_overlay.cc
+@@ -0,0 +1,291 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ego/ego_agent_overlay.h"
++
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/time/time.h"
++#include "cc/paint/paint_flags.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "third_party/skia/include/core/SkColor.h"
++#include "ui/base/ui_base_types.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/geometry/insets.h"
++#include "ui/gfx/geometry/point.h"
++#include "ui/gfx/geometry/rect.h"
++#include "ui/gfx/geometry/size.h"
++#include "ui/views/background.h"
++#include "ui/views/border.h"
++#include "ui/views/controls/button/md_text_button.h"
++#include "ui/views/controls/label.h"
++#include "ui/views/layout/box_layout.h"
++#include "ui/views/view.h"
++
++namespace ego {
++
++namespace {
++
++constexpr int kHighlightSize = 48;
++constexpr int kHighlightTotalSteps = 18;
++constexpr int kBannerTopOffset = 92;
++constexpr int kBannerRightMargin = 18;
++
++}  // namespace
++
++class EgoAgentOverlay::HighlightRingView : public views::View {
++ public:
++  HighlightRingView() = default;
++  ~HighlightRingView() override = default;
++
++  void SetProgress(float progress) {
++    progress_ = progress;
++    SchedulePaint();
++  }
++
++  void OnPaint(gfx::Canvas* canvas) override {
++    const float alpha_f = 1.0f - progress_;
++    if (alpha_f <= 0.0f) {
++      return;
++    }
++    const SkAlpha ring_alpha = static_cast<SkAlpha>(alpha_f * 230.0f);
++    const SkAlpha fill_alpha = static_cast<SkAlpha>(alpha_f * 64.0f);
++    const gfx::PointF center(width() / 2.0f, height() / 2.0f);
++    const float radius = 8.0f + progress_ * 14.0f;
++
++    cc::PaintFlags fill_flags;
++    fill_flags.setAntiAlias(true);
++    fill_flags.setStyle(cc::PaintFlags::kFill_Style);
++    fill_flags.setColor(SkColorSetARGB(fill_alpha, 0x22, 0xD3, 0xEE));
++    canvas->DrawCircle(center, radius, fill_flags);
++
++    cc::PaintFlags stroke_flags;
++    stroke_flags.setAntiAlias(true);
++    stroke_flags.setStyle(cc::PaintFlags::kStroke_Style);
++    stroke_flags.setStrokeWidth(3.0f);
++    stroke_flags.setColor(SkColorSetARGB(ring_alpha, 0x06, 0xB6, 0xD4));
++    canvas->DrawCircle(center, radius, stroke_flags);
++  }
++
++ private:
++  float progress_ = 0.0f;
++};
++
++EgoAgentOverlay::EgoAgentOverlay(BrowserWindowInterface* browser,
++                                 std::string space_name,
++                                 ToggleControlCallback on_toggle_control)
++    : browser_(browser),
++      space_name_(std::move(space_name)),
++      on_toggle_control_(std::move(on_toggle_control)) {
++  EnsureBannerWidget();
++}
++
++EgoAgentOverlay::~EgoAgentOverlay() {
++  Close();
++}
++
++void EgoAgentOverlay::SetSpaceName(const std::string& space_name) {
++  space_name_ = space_name;
++  UpdateBannerContent();
++}
++
++void EgoAgentOverlay::SetAgentState(const std::string& state_text) {
++  state_text_ = state_text.empty() ? "Agent running" : state_text;
++  UpdateBannerContent();
++}
++
++void EgoAgentOverlay::SetUserInControl(bool user_in_control,
++                                       const std::string& reason) {
++  user_in_control_ = user_in_control;
++  user_control_reason_ = reason;
++  UpdateBannerContent();
++}
++
++void EgoAgentOverlay::EnsureBannerWidget() {
++  if (banner_widget_ || !browser_) {
++    return;
++  }
++  BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser_);
++  if (!browser_view || !browser_view->GetWidget()) {
++    return;
++  }
++  parent_widget_ = browser_view->GetWidget();
++  parent_observation_.Observe(parent_widget_);
++
++  views::Widget::InitParams params(
++      views::Widget::InitParams::CLIENT_OWNS_WIDGET,
++      views::Widget::InitParams::TYPE_POPUP);
++  params.parent = parent_widget_->GetNativeView();
++  params.activatable = views::Widget::InitParams::Activatable::kNo;
++  params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
++  params.shadow_type = views::Widget::InitParams::ShadowType::kDrop;
++
++  banner_widget_ = std::make_unique<views::Widget>();
++  banner_widget_->Init(std::move(params));
++
++  auto root = std::make_unique<views::View>();
++  auto* layout = root->SetLayoutManager(std::make_unique<views::BoxLayout>(
++      views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(6, 12), 10));
++  layout->set_cross_axis_alignment(
++      views::BoxLayout::CrossAxisAlignment::kCenter);
++  root->SetBackground(views::CreateRoundedRectBackground(
++      SkColorSetARGB(235, 0x0F, 0x17, 0x2A), 14.0f));
++  root->SetBorder(views::CreateRoundedRectBorder(
++      1, 14, SkColorSetARGB(210, 0x06, 0xB6, 0xD4)));
++
++  auto label = std::make_unique<views::Label>();
++  label->SetEnabledColor(SK_ColorWHITE);
++  label->SetAutoColorReadabilityEnabled(false);
++  status_label_ = root->AddChildView(std::move(label));
++
++  auto button = std::make_unique<views::MdTextButton>(
++      base::BindRepeating(&EgoAgentOverlay::OnToggleButtonPressed,
++                          base::Unretained(this)),
++      u"Take Over");
++  button->SetStyle(ui::ButtonStyle::kProminent);
++  toggle_button_ = root->AddChildView(std::move(button));
++
++  banner_widget_->SetContentsView(std::move(root));
++  UpdateBannerContent();
++  banner_widget_->ShowInactive();
++}
++
++void EgoAgentOverlay::UpdateBannerContent() {
++  if (!banner_widget_ || !status_label_ || !toggle_button_) {
++    EnsureBannerWidget();
++    if (!banner_widget_ || !status_label_ || !toggle_button_) {
++      return;
++    }
++  }
++
++  std::string text;
++  if (user_in_control_) {
++    text = "[AI Space: " + space_name_ + "] User in control";
++    if (!user_control_reason_.empty()) {
++      text += " (" + user_control_reason_ + ")";
++    }
++    toggle_button_->SetText(u"Resume Agent");
++  } else {
++    text = "[AI Space: " + space_name_ + "] " + state_text_;
++    toggle_button_->SetText(u"Take Over");
++  }
++  status_label_->SetText(base::UTF8ToUTF16(text));
++  RepositionBanner();
++}
++
++void EgoAgentOverlay::RepositionBanner() {
++  if (!banner_widget_ || !parent_widget_) {
++    return;
++  }
++  gfx::Rect parent_bounds = parent_widget_->GetWindowBoundsInScreen();
++  gfx::Size pref = banner_widget_->GetContentsView()->GetPreferredSize();
++  int max_w = std::max(200, parent_bounds.width() - 40);
++  int w = std::min(pref.width(), max_w);
++  int h = pref.height();
++  int x = parent_bounds.right() - w - kBannerRightMargin;
++  int y = parent_bounds.y() + kBannerTopOffset;
++  banner_widget_->SetBounds(gfx::Rect(x, y, w, h));
++}
++
++void EgoAgentOverlay::HighlightMouseAt(int x, int y) {
++  if (!browser_) {
++    return;
++  }
++  BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser_);
++  if (!browser_view || !browser_view->GetWidget()) {
++    return;
++  }
++  views::Widget* parent = browser_view->GetWidget();
++
++  if (!highlight_widget_) {
++    views::Widget::InitParams params(
++        views::Widget::InitParams::CLIENT_OWNS_WIDGET,
++        views::Widget::InitParams::TYPE_POPUP);
++    params.parent = parent->GetNativeView();
++    params.activatable = views::Widget::InitParams::Activatable::kNo;
++    params.accept_events = false;
++    params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
++    params.shadow_type = views::Widget::InitParams::ShadowType::kNone;
++
++    highlight_widget_ = std::make_unique<views::Widget>();
++    highlight_widget_->Init(std::move(params));
++    auto ring = std::make_unique<HighlightRingView>();
++    highlight_view_ = ring.get();
++    highlight_widget_->SetContentsView(std::move(ring));
++  }
++
++  gfx::Rect content_bounds =
++      browser_view->contents_container()
++          ? browser_view->contents_container()->GetBoundsInScreen()
++          : parent->GetClientAreaBoundsInScreen();
++  int screen_x = content_bounds.x() + x - kHighlightSize / 2;
++  int screen_y = content_bounds.y() + y - kHighlightSize / 2;
++  highlight_widget_->SetBounds(
++      gfx::Rect(screen_x, screen_y, kHighlightSize, kHighlightSize));
++
++  highlight_step_ = 0;
++  highlight_view_->SetProgress(0.0f);
++  highlight_widget_->ShowInactive();
++
++  highlight_timer_.Start(
++      FROM_HERE, base::Milliseconds(33),
++      base::BindRepeating(&EgoAgentOverlay::OnHighlightTick,
++                          base::Unretained(this)));
++}
++
++void EgoAgentOverlay::OnHighlightTick() {
++  ++highlight_step_;
++  if (!highlight_widget_ || !highlight_view_ ||
++      highlight_step_ >= kHighlightTotalSteps) {
++    highlight_timer_.Stop();
++    if (highlight_widget_) {
++      highlight_widget_->Hide();
++    }
++    return;
++  }
++  highlight_view_->SetProgress(static_cast<float>(highlight_step_) /
++                               static_cast<float>(kHighlightTotalSteps));
++}
++
++void EgoAgentOverlay::OnToggleButtonPressed() {
++  if (on_toggle_control_) {
++    on_toggle_control_.Run(!user_in_control_);
++  }
++}
++
++void EgoAgentOverlay::Close() {
++  highlight_timer_.Stop();
++  parent_observation_.Reset();
++  status_label_ = nullptr;
++  toggle_button_ = nullptr;
++  highlight_view_ = nullptr;
++  if (highlight_widget_) {
++    highlight_widget_->CloseNow();
++    highlight_widget_.reset();
++  }
++  if (banner_widget_) {
++    banner_widget_->CloseNow();
++    banner_widget_.reset();
++  }
++  parent_widget_ = nullptr;
++  browser_ = nullptr;
++}
++
++void EgoAgentOverlay::OnWidgetBoundsChanged(views::Widget* widget,
++                                            const gfx::Rect& new_bounds) {
++  if (widget == parent_widget_) {
++    RepositionBanner();
++  }
++}
++
++void EgoAgentOverlay::OnWidgetDestroying(views::Widget* widget) {
++  if (widget == parent_widget_) {
++    Close();
++  }
++}
++
++}  // namespace ego
+diff --git a/chrome/browser/ego/ego_agent_overlay.h b/chrome/browser/ego/ego_agent_overlay.h
+new file mode 100644
+index 0000000000..728b4022d5
+--- /dev/null
++++ b/chrome/browser/ego/ego_agent_overlay.h
+@@ -0,0 +1,87 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_EGO_EGO_AGENT_OVERLAY_H_
++#define CHROME_BROWSER_EGO_EGO_AGENT_OVERLAY_H_
++
++#include <memory>
++#include <string>
++
++#include "base/functional/callback.h"
++#include "base/memory/raw_ptr.h"
++#include "base/scoped_observation.h"
++#include "base/timer/timer.h"
++#include "ui/views/widget/widget.h"
++#include "ui/views/widget/widget_observer.h"
++
++class BrowserWindowInterface;
++
++namespace views {
++class Label;
++class MdTextButton;
++}  // namespace views
++
++namespace ego {
++
++// Native Views overlay attached to an Agent-owned TaskSpace window:
++// 1) A non-focus-stealing floating status pill displaying the Space name,
++//    live setAgentTaskState() text, and a native "Take Over / Resume Agent"
++//    toggle button.
++// 2) A translucent click-through mouse highlight ring widget for
++//    animationHighlightMouseToPosition(x, y).
++class EgoAgentOverlay : public views::WidgetObserver {
++ public:
++  using ToggleControlCallback = base::RepeatingCallback<void(bool to_user)>;
++
++  EgoAgentOverlay(BrowserWindowInterface* browser,
++                  std::string space_name,
++                  ToggleControlCallback on_toggle_control);
++  EgoAgentOverlay(const EgoAgentOverlay&) = delete;
++  EgoAgentOverlay& operator=(const EgoAgentOverlay&) = delete;
++  ~EgoAgentOverlay() override;
++
++  void SetSpaceName(const std::string& space_name);
++  void SetAgentState(const std::string& state_text);
++  void SetUserInControl(bool user_in_control, const std::string& reason);
++  void HighlightMouseAt(int x, int y);
++  void Close();
++
++  // views::WidgetObserver:
++  void OnWidgetBoundsChanged(views::Widget* widget,
++                             const gfx::Rect& new_bounds) override;
++  void OnWidgetDestroying(views::Widget* widget) override;
++
++ private:
++  class HighlightRingView;
++
++  void EnsureBannerWidget();
++  void UpdateBannerContent();
++  void RepositionBanner();
++  void OnToggleButtonPressed();
++  void OnHighlightTick();
++
++  raw_ptr<BrowserWindowInterface> browser_ = nullptr;
++  raw_ptr<views::Widget> parent_widget_ = nullptr;
++  base::ScopedObservation<views::Widget, views::WidgetObserver>
++      parent_observation_{this};
++
++  std::string space_name_;
++  std::string state_text_ = "Agent running";
++  bool user_in_control_ = false;
++  std::string user_control_reason_;
++  ToggleControlCallback on_toggle_control_;
++
++  std::unique_ptr<views::Widget> banner_widget_;
++  raw_ptr<views::Label> status_label_ = nullptr;
++  raw_ptr<views::MdTextButton> toggle_button_ = nullptr;
++
++  std::unique_ptr<views::Widget> highlight_widget_;
++  raw_ptr<HighlightRingView> highlight_view_ = nullptr;
++  base::RepeatingTimer highlight_timer_;
++  int highlight_step_ = 0;
++};
++
++}  // namespace ego
++
++#endif  // CHROME_BROWSER_EGO_EGO_AGENT_OVERLAY_H_
+diff --git a/chrome/browser/ego/ego_cdp_bridge.cc b/chrome/browser/ego/ego_cdp_bridge.cc
+new file mode 100644
+index 0000000000..90d80fdbbf
+--- /dev/null
++++ b/chrome/browser/ego/ego_cdp_bridge.cc
+@@ -0,0 +1,84 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ego/ego_cdp_bridge.h"
++
++#include <utility>
++
++#include "base/containers/span.h"
++#include "base/task/single_thread_task_runner.h"
++#include "url/gurl.h"
++
++namespace ego {
++
++EgoCdpBridge::EgoCdpBridge(OnMessageCallback on_message)
++    : on_message_(std::move(on_message)) {}
++
++EgoCdpBridge::~EgoCdpBridge() {
++  Detach();
++}
++
++bool EgoCdpBridge::EnsureAttached() {
++  if (attached_ && agent_host_) {
++    return true;
++  }
++  agent_host_ = content::DevToolsAgentHost::CreateForBrowser(
++      nullptr, content::DevToolsAgentHost::CreateServerSocketCallback());
++  if (!agent_host_) {
++    return false;
++  }
++  attached_ = agent_host_->AttachClient(this);
++  return attached_;
++}
++
++void EgoCdpBridge::Detach() {
++  if (attached_ && agent_host_) {
++    agent_host_->DetachClient(this);
++  }
++  attached_ = false;
++  agent_host_.reset();
++}
++
++bool EgoCdpBridge::SendMessage(const std::string& json_message) {
++  if (!EnsureAttached()) {
++    return false;
++  }
++  agent_host_->DispatchProtocolMessage(
++      this, base::as_byte_span(json_message));
++  return true;
++}
++
++void EgoCdpBridge::DispatchProtocolMessage(
++    content::DevToolsAgentHost* agent_host,
++    base::span<const uint8_t> message) {
++  if (!on_message_) {
++    return;
++  }
++  std::string payload(reinterpret_cast<const char*>(message.data()),
++                      message.size());
++  on_message_.Run(std::move(payload));
++}
++
++void EgoCdpBridge::AgentHostClosed(content::DevToolsAgentHost* agent_host) {
++  attached_ = false;
++  agent_host_.reset();
++}
++
++bool EgoCdpBridge::MayAttachToURL(const GURL& url, bool is_webui) {
++  return true;
++}
++
++bool EgoCdpBridge::IsTrusted() {
++  return true;
++}
++
++bool EgoCdpBridge::MayReadLocalFiles() {
++  return true;
++}
++
++bool EgoCdpBridge::MayWriteLocalFiles() {
++  return true;
++}
++
++}  // namespace ego
+diff --git a/chrome/browser/ego/ego_cdp_bridge.h b/chrome/browser/ego/ego_cdp_bridge.h
+new file mode 100644
+index 0000000000..f991163351
+--- /dev/null
++++ b/chrome/browser/ego/ego_cdp_bridge.h
+@@ -0,0 +1,50 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_EGO_EGO_CDP_BRIDGE_H_
++#define CHROME_BROWSER_EGO_EGO_CDP_BRIDGE_H_
++
++#include <string>
++
++#include "base/containers/span.h"
++#include "base/functional/callback.h"
++#include "base/memory/scoped_refptr.h"
++#include "content/public/browser/devtools_agent_host.h"
++#include "content/public/browser/devtools_agent_host_client.h"
++
++namespace ego {
++
++// In-process privileged CDP client attached to Chromium's browser-level
++// DevToolsAgentHost (no --remote-debugging-port needed).
++class EgoCdpBridge : public content::DevToolsAgentHostClient {
++ public:
++  using OnMessageCallback = base::RepeatingCallback<void(std::string)>;
++
++  explicit EgoCdpBridge(OnMessageCallback on_message);
++  EgoCdpBridge(const EgoCdpBridge&) = delete;
++  EgoCdpBridge& operator=(const EgoCdpBridge&) = delete;
++  ~EgoCdpBridge() override;
++
++  bool EnsureAttached();
++  void Detach();
++  bool SendMessage(const std::string& json_message);
++
++  // content::DevToolsAgentHostClient:
++  void DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
++                               base::span<const uint8_t> message) override;
++  void AgentHostClosed(content::DevToolsAgentHost* agent_host) override;
++  bool MayAttachToURL(const GURL& url, bool is_webui) override;
++  bool IsTrusted() override;
++  bool MayReadLocalFiles() override;
++  bool MayWriteLocalFiles() override;
++
++ private:
++  OnMessageCallback on_message_;
++  scoped_refptr<content::DevToolsAgentHost> agent_host_;
++  bool attached_ = false;
++};
++
++}  // namespace ego
++
++#endif  // CHROME_BROWSER_EGO_EGO_CDP_BRIDGE_H_
+diff --git a/chrome/browser/ego/ego_ipc_server.cc b/chrome/browser/ego/ego_ipc_server.cc
+new file mode 100644
+index 0000000000..d1b6aee86e
+--- /dev/null
++++ b/chrome/browser/ego/ego_ipc_server.cc
+@@ -0,0 +1,319 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ego/ego_ipc_server.h"
++
++#include <utility>
++#include <vector>
++
++#include "base/containers/span.h"
++#include "base/environment.h"
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/logging.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/thread_pool.h"
++#include "build/build_config.h"
++
++#if BUILDFLAG(IS_WIN)
++#include <windows.h>
++#endif
++
++namespace ego {
++
++namespace {
++
++constexpr char kDefaultPipeName[] = R"(\\.\pipe\ego-browser-ipc)";
++constexpr size_t kPipeBufferSize = 1024 * 1024;  // 1 MiB for screenshots/DOM
++
++}  // namespace
++
++struct EgoIpcServer::ClientConnection {
++#if BUILDFLAG(IS_WIN)
++  HANDLE pipe = INVALID_HANDLE_VALUE;
++#endif
++  base::Lock write_lock;
++  bool closed = false;
++
++  ~ClientConnection() {
++#if BUILDFLAG(IS_WIN)
++    if (pipe != INVALID_HANDLE_VALUE) {
++      CloseHandle(pipe);
++      pipe = INVALID_HANDLE_VALUE;
++    }
++#endif
++  }
++};
++
++EgoIpcServer::EgoIpcServer(
++    scoped_refptr<base::SequencedTaskRunner> ui_task_runner,
++    MessageCallback on_message,
++    DisconnectCallback on_disconnect)
++    : ui_task_runner_(std::move(ui_task_runner)),
++      on_message_(std::move(on_message)),
++      on_disconnect_(std::move(on_disconnect)) {
++  auto env = base::Environment::Create();
++  std::optional<std::string> custom = env->GetVar("EGO_BROWSER_PIPE_NAME");
++  if (custom.has_value() && !custom->empty()) {
++    pipe_name_ = *custom;
++  } else {
++    pipe_name_ = kDefaultPipeName;
++  }
++}
++
++EgoIpcServer::~EgoIpcServer() {
++  Stop();
++}
++
++bool EgoIpcServer::Start() {
++#if BUILDFLAG(IS_WIN)
++  accept_thread_ = std::make_unique<base::Thread>("EgoIpcAcceptThread");
++  if (!accept_thread_->Start()) {
++    return false;
++  }
++  accept_thread_->task_runner()->PostTask(
++      FROM_HERE,
++      base::BindOnce(&EgoIpcServer::AcceptLoop, base::Unretained(this)));
++  return true;
++#else
++  return false;
++#endif
++}
++
++void EgoIpcServer::Stop() {
++#if BUILDFLAG(IS_WIN)
++  {
++    base::AutoLock auto_lock(lock_);
++    if (stopping_) {
++      return;
++    }
++    stopping_ = true;
++    for (auto& [id, conn] : clients_) {
++      base::AutoLock write_guard(conn->write_lock);
++      conn->closed = true;
++      if (conn->pipe != INVALID_HANDLE_VALUE) {
++        CancelIoEx(conn->pipe, nullptr);
++        DisconnectNamedPipe(conn->pipe);
++      }
++    }
++    clients_.clear();
++  }
++
++  // Wake ConnectNamedPipe in AcceptLoop if it is blocked waiting for a client.
++  std::wstring wide_pipe = base::UTF8ToWide(pipe_name_);
++  HANDLE wake = CreateFileW(wide_pipe.c_str(), GENERIC_READ | GENERIC_WRITE, 0,
++                            nullptr, OPEN_EXISTING, 0, nullptr);
++  if (wake != INVALID_HANDLE_VALUE) {
++    CloseHandle(wake);
++  }
++
++  if (accept_thread_) {
++    accept_thread_->Stop();
++    accept_thread_.reset();
++  }
++#endif
++}
++
++void EgoIpcServer::SendJson(ClientId client_id,
++                            const base::DictValue& payload) {
++#if BUILDFLAG(IS_WIN)
++  std::optional<std::string> serialized = base::WriteJson(payload);
++  if (!serialized.has_value()) {
++    return;
++  }
++  serialized->push_back('\n');
++
++  std::shared_ptr<ClientConnection> conn;
++  {
++    base::AutoLock auto_lock(lock_);
++    auto it = clients_.find(client_id);
++    if (it == clients_.end()) {
++      return;
++    }
++    conn = it->second;
++  }
++
++  base::AutoLock write_guard(conn->write_lock);
++  if (conn->closed || conn->pipe == INVALID_HANDLE_VALUE) {
++    return;
++  }
++
++  base::span<const uint8_t> remaining = base::as_byte_span(*serialized);
++  while (!remaining.empty()) {
++    DWORD written = 0;
++    const DWORD chunk = static_cast<DWORD>(
++        std::min<size_t>(remaining.size(), 64 * 1024));
++    OVERLAPPED ov = {};
++    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
++    if (!ov.hEvent) {
++      break;
++    }
++    BOOL ok = WriteFile(conn->pipe, remaining.data(), chunk, &written, &ov);
++    if (!ok) {
++      DWORD err = GetLastError();
++      if (err == ERROR_IO_PENDING) {
++        ok = GetOverlappedResult(conn->pipe, &ov, &written, TRUE);
++      }
++    }
++    CloseHandle(ov.hEvent);
++    if (!ok || written == 0) {
++      break;
++    }
++    remaining = remaining.subspan(written);
++  }
++#endif
++}
++
++void EgoIpcServer::AcceptLoop() {
++#if BUILDFLAG(IS_WIN)
++  std::wstring wide_pipe = base::UTF8ToWide(pipe_name_);
++  while (true) {
++    {
++      base::AutoLock auto_lock(lock_);
++      if (stopping_) {
++        break;
++      }
++    }
++
++    HANDLE pipe = CreateNamedPipeW(
++        wide_pipe.c_str(),
++        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
++        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
++        PIPE_UNLIMITED_INSTANCES,
++        static_cast<DWORD>(kPipeBufferSize),
++        static_cast<DWORD>(kPipeBufferSize),
++        0,
++        nullptr);
++    if (pipe == INVALID_HANDLE_VALUE) {
++      LOG(WARNING) << "EgoIpcServer: CreateNamedPipeW failed: "
++                   << GetLastError();
++      Sleep(500);
++      continue;
++    }
++
++    OVERLAPPED ov = {};
++    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
++    BOOL connected = ConnectNamedPipe(pipe, &ov);
++    if (!connected) {
++      DWORD err = GetLastError();
++      if (err == ERROR_IO_PENDING) {
++        DWORD unused = 0;
++        connected = GetOverlappedResult(pipe, &ov, &unused, TRUE);
++      } else if (err == ERROR_PIPE_CONNECTED) {
++        connected = TRUE;
++      }
++    }
++    if (ov.hEvent) {
++      CloseHandle(ov.hEvent);
++    }
++
++    bool should_stop = false;
++    ClientId client_id = 0;
++    auto conn = std::make_shared<ClientConnection>();
++    conn->pipe = pipe;
++
++    {
++      base::AutoLock auto_lock(lock_);
++      should_stop = stopping_;
++      if (!should_stop && connected) {
++        client_id = next_client_id_++;
++        clients_[client_id] = conn;
++      }
++    }
++
++    if (should_stop || !connected) {
++      DisconnectNamedPipe(pipe);
++      continue;
++    }
++
++    base::ThreadPool::PostTask(
++        FROM_HERE,
++        {base::MayBlock(), base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
++        base::BindOnce(&EgoIpcServer::ClientReadLoop, base::Unretained(this),
++                       client_id, std::move(conn)));
++  }
++#endif
++}
++
++void EgoIpcServer::ClientReadLoop(ClientId client_id,
++                                  std::shared_ptr<ClientConnection> conn) {
++#if BUILDFLAG(IS_WIN)
++  std::string buffer;
++  std::vector<char> chunk(64 * 1024);
++
++  while (true) {
++    {
++      base::AutoLock auto_lock(lock_);
++      if (stopping_) {
++        break;
++      }
++    }
++
++    DWORD bytes_read = 0;
++    OVERLAPPED ov = {};
++    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
++    if (!ov.hEvent) {
++      break;
++    }
++    BOOL ok = ReadFile(conn->pipe, chunk.data(),
++                       static_cast<DWORD>(chunk.size()), &bytes_read, &ov);
++    if (!ok) {
++      DWORD err = GetLastError();
++      if (err == ERROR_IO_PENDING) {
++        ok = GetOverlappedResult(conn->pipe, &ov, &bytes_read, TRUE);
++      }
++    }
++    CloseHandle(ov.hEvent);
++
++    if (!ok || bytes_read == 0) {
++      break;
++    }
++
++    buffer.append(chunk.data(), bytes_read);
++    size_t newline_pos = std::string::npos;
++    while ((newline_pos = buffer.find('\n')) != std::string::npos) {
++      std::string line = buffer.substr(0, newline_pos);
++      buffer.erase(0, newline_pos + 1);
++      if (!line.empty() && line.back() == '\r') {
++        line.pop_back();
++      }
++      if (line.empty()) {
++        continue;
++      }
++      std::optional<base::DictValue> parsed =
++          base::JSONReader::ReadDict(line, base::JSON_PARSE_RFC);
++      if (!parsed.has_value()) {
++        continue;
++      }
++      ui_task_runner_->PostTask(
++          FROM_HERE,
++          base::BindOnce(on_message_, client_id, std::move(*parsed)));
++    }
++  }
++
++  bool notify_disconnect = false;
++  {
++    base::AutoLock auto_lock(lock_);
++    if (!stopping_) {
++      clients_.erase(client_id);
++      notify_disconnect = true;
++    }
++  }
++  {
++    base::AutoLock write_guard(conn->write_lock);
++    conn->closed = true;
++    if (conn->pipe != INVALID_HANDLE_VALUE) {
++      DisconnectNamedPipe(conn->pipe);
++    }
++  }
++
++  if (notify_disconnect) {
++    ui_task_runner_->PostTask(FROM_HERE,
++                              base::BindOnce(on_disconnect_, client_id));
++  }
++#endif
++}
++
++}  // namespace ego
+diff --git a/chrome/browser/ego/ego_ipc_server.h b/chrome/browser/ego/ego_ipc_server.h
+new file mode 100644
+index 0000000000..981e873fd6
+--- /dev/null
++++ b/chrome/browser/ego/ego_ipc_server.h
+@@ -0,0 +1,68 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_EGO_EGO_IPC_SERVER_H_
++#define CHROME_BROWSER_EGO_EGO_IPC_SERVER_H_
++
++#include <cstdint>
++#include <map>
++#include <memory>
++#include <string>
++
++#include "base/functional/callback.h"
++#include "base/memory/scoped_refptr.h"
++#include "base/synchronization/lock.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/threading/thread.h"
++#include "base/values.h"
++
++namespace ego {
++
++// Local IPC server over a Windows Named Pipe (\\.\pipe\ego-browser-ipc by
++// default, overridable via EGO_BROWSER_PIPE_NAME) using newline-delimited JSON.
++class EgoIpcServer {
++ public:
++  using ClientId = uint64_t;
++  using MessageCallback =
++      base::RepeatingCallback<void(ClientId, base::DictValue)>;
++  using DisconnectCallback = base::RepeatingCallback<void(ClientId)>;
++
++  EgoIpcServer(
++      scoped_refptr<base::SequencedTaskRunner> ui_task_runner,
++      MessageCallback on_message,
++      DisconnectCallback on_disconnect);
++  EgoIpcServer(const EgoIpcServer&) = delete;
++  EgoIpcServer& operator=(const EgoIpcServer&) = delete;
++  ~EgoIpcServer();
++
++  bool Start();
++  void Stop();
++
++  // Thread-safe; sends a single JSON line to the connected client.
++  void SendJson(ClientId client_id, const base::DictValue& payload);
++
++  const std::string& pipe_name() const { return pipe_name_; }
++
++ private:
++  struct ClientConnection;
++
++  void AcceptLoop();
++  void ClientReadLoop(ClientId client_id, std::shared_ptr<ClientConnection> conn);
++
++  scoped_refptr<base::SequencedTaskRunner> ui_task_runner_;
++  MessageCallback on_message_;
++  DisconnectCallback on_disconnect_;
++  std::string pipe_name_;
++
++  base::Lock lock_;
++  bool stopping_ = false;
++  ClientId next_client_id_ = 1;
++  std::map<ClientId, std::shared_ptr<ClientConnection>> clients_;
++
++  std::unique_ptr<base::Thread> accept_thread_;
++};
++
++}  // namespace ego
++
++#endif  // CHROME_BROWSER_EGO_EGO_IPC_SERVER_H_
+diff --git a/chrome/browser/ego/ego_snapshot_builder.cc b/chrome/browser/ego/ego_snapshot_builder.cc
+new file mode 100644
+index 0000000000..7d7aa5a77d
+--- /dev/null
++++ b/chrome/browser/ego/ego_snapshot_builder.cc
+@@ -0,0 +1,521 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ego/ego_snapshot_builder.h"
++
++#include <algorithm>
++#include <map>
++#include <memory>
++#include <set>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/containers/span.h"
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/memory/scoped_refptr.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "content/public/browser/devtools_agent_host.h"
++#include "content/public/browser/devtools_agent_host_client.h"
++#include "content/public/browser/web_contents.h"
++#include "url/gurl.h"
++
++namespace ego {
++
++SnapshotOptions::SnapshotOptions() = default;
++SnapshotOptions::SnapshotOptions(const SnapshotOptions&) = default;
++SnapshotOptions& SnapshotOptions::operator=(const SnapshotOptions&) = default;
++SnapshotOptions::~SnapshotOptions() = default;
++
++namespace {
++
++bool IsBlankOrZeroWidth(const std::string& text) {
++  for (size_t i = 0; i < text.size(); ++i) {
++    unsigned char c = static_cast<unsigned char>(text[i]);
++    if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' ||
++        c == '\v') {
++      continue;
++    }
++    // UTF-8 NBSP: C2 A0
++    if (c == 0xC2 && i + 1 < text.size() &&
++        static_cast<unsigned char>(text[i + 1]) == 0xA0) {
++      ++i;
++      continue;
++    }
++    // UTF-8 zero-width space / joiners / BOM: E2 80 (8B..8F) or EF BB BF
++    if (c == 0xE2 && i + 2 < text.size() &&
++        static_cast<unsigned char>(text[i + 1]) == 0x80) {
++      unsigned char b2 = static_cast<unsigned char>(text[i + 2]);
++      if (b2 >= 0x8B && b2 <= 0x8F) {
++        i += 2;
++        continue;
++      }
++    }
++    if (c == 0xEF && i + 2 < text.size() &&
++        static_cast<unsigned char>(text[i + 1]) == 0xBB &&
++        static_cast<unsigned char>(text[i + 2]) == 0xBF) {
++      i += 2;
++      continue;
++    }
++    return false;
++  }
++  return true;
++}
++
++std::string NormalizeRole(const std::string& raw_role) {
++  std::string lower = base::ToLowerASCII(raw_role);
++  if (lower == "rootwebarea") return "root";
++  if (lower == "genericcontainer" || lower == "group" || lower == "none" ||
++      lower == "section" || lower == "paragraph") {
++    return "container";
++  }
++  if (lower == "statictext" || lower == "inlinetextbox") return "text";
++  if (lower == "img") return "image";
++  if (lower == "svgroot") return "svg_root";
++  return lower;
++}
++
++bool IsInteractiveRole(const std::string& role) {
++  static const char* const kInteractive[] = {
++      "button",   "link",       "textbox",   "searchbox", "checkbox",
++      "radio",    "combobox",   "listbox",   "option",    "menuitem",
++      "tab",      "switch",     "slider",    "spinbutton",
++      "textarea", "treeitem",   "gridcell",
++  };
++  for (const char* item : kInteractive) {
++    if (role == item) {
++      return true;
++    }
++  }
++  return false;
++}
++
++bool IsSemanticPreservedRole(const std::string& role) {
++  static const char* const kPreserved[] = {
++      "root", "image", "svg_root", "canvas", "iframe", "listitem", "cell",
++      "row",  "table", "heading",  "navigation", "main", "dialog", "form",
++  };
++  for (const char* item : kPreserved) {
++    if (role == item) {
++      return true;
++    }
++  }
++  return false;
++}
++
++struct RawAxNode {
++  std::string node_id;
++  bool ignored = false;
++  std::string role;
++  std::string name;
++  std::string value;
++  std::string url;
++  std::optional<int64_t> backend_node_id;
++  std::string frame_id;
++  std::vector<std::string> child_ids;
++};
++
++struct CompactNode {
++  std::string role;
++  std::string name;
++  std::string value;
++  std::string url;
++  std::optional<int64_t> backend_node_id;
++  std::string frame_id;
++  int ref_id = 0;
++  std::string stable_loc;
++  std::vector<std::unique_ptr<CompactNode>> children;
++};
++
++std::string ExtractAxString(const base::DictValue* field) {
++  if (!field) {
++    return "";
++  }
++  const std::string* s = field->FindString("value");
++  return s ? *s : "";
++}
++
++std::unique_ptr<CompactNode> BuildCompactTree(
++    const std::string& node_id,
++    const std::map<std::string, RawAxNode>& by_id,
++    bool interactive_only,
++    std::set<std::string>& visited) {
++  if (visited.count(node_id)) {
++    return nullptr;
++  }
++  visited.insert(node_id);
++
++  auto it = by_id.find(node_id);
++  if (it == by_id.end()) {
++    return nullptr;
++  }
++  const RawAxNode& raw = it->second;
++
++  std::vector<std::unique_ptr<CompactNode>> kept_children;
++  for (const std::string& child_id : raw.child_ids) {
++    auto child = BuildCompactTree(child_id, by_id, interactive_only, visited);
++    if (child) {
++      kept_children.push_back(std::move(child));
++    }
++  }
++
++  std::string role = NormalizeRole(raw.role);
++  if (raw.ignored) {
++    if (kept_children.size() == 1) {
++      return std::move(kept_children[0]);
++    }
++    if (kept_children.empty()) {
++      return nullptr;
++    }
++    auto wrapper = std::make_unique<CompactNode>();
++    wrapper->role = "container";
++    wrapper->children = std::move(kept_children);
++    return wrapper;
++  }
++
++  // Omit blank / zero-width text nodes.
++  if (role == "text" && IsBlankOrZeroWidth(raw.name)) {
++    return nullptr;
++  }
++
++  bool interactive = IsInteractiveRole(role);
++  bool has_name = !IsBlankOrZeroWidth(raw.name);
++
++  if (interactive_only && !interactive && role != "root" &&
++      kept_children.empty()) {
++    return nullptr;
++  }
++
++  // Simplify unnamed containers per native-snapshot-ref-requirement.md.
++  if (role == "container" && !has_name && !interactive &&
++      !IsSemanticPreservedRole(role)) {
++    if (kept_children.empty()) {
++      return nullptr;
++    }
++    if (kept_children.size() == 1) {
++      return std::move(kept_children[0]);
++    }
++  }
++
++  auto node = std::make_unique<CompactNode>();
++  node->role = role;
++  node->name = raw.name;
++  node->value = raw.value;
++  node->url = raw.url;
++  node->backend_node_id = raw.backend_node_id;
++  node->frame_id = raw.frame_id;
++  node->children = std::move(kept_children);
++  return node;
++}
++
++void CountRoleNames(const CompactNode* node,
++                    std::map<std::pair<std::string, std::string>, int>& counts) {
++  if (!node) return;
++  if (node->backend_node_id.has_value() && !node->name.empty() &&
++      IsInteractiveRole(node->role)) {
++    counts[{node->role, node->name}]++;
++  }
++  for (const auto& child : node->children) {
++    CountRoleNames(child.get(), counts);
++  }
++}
++
++void AssignRefsAndSerialize(
++    CompactNode* node,
++    int depth,
++    const SnapshotOptions& options,
++    const std::map<std::pair<std::string, std::string>, int>& counts,
++    int& next_ref_id,
++    base::ListValue& refs_out,
++    std::string& content_out) {
++  if (!node) return;
++
++  bool is_actionable =
++      node->backend_node_id.has_value() && IsInteractiveRole(node->role);
++
++  if (is_actionable) {
++    node->ref_id = next_ref_id++;
++    if (options.include_stable_locator && !node->name.empty() &&
++        node->name.find('\n') == std::string::npos &&
++        node->name.find(']') == std::string::npos) {
++      auto it = counts.find({node->role, node->name});
++      if (it != counts.end() && it->second == 1) {
++        node->stable_loc =
++            "role:" + node->role + "[name=" + node->name + "]";
++      }
++    }
++
++    base::DictValue ref;
++    ref.Set("refId", node->ref_id);
++    ref.Set("backendNodeId", static_cast<int>(*node->backend_node_id));
++    ref.Set("role", node->role);
++    ref.Set("name", node->name);
++    if (!node->frame_id.empty()) {
++      ref.Set("frameId", node->frame_id);
++    }
++    if (!node->stable_loc.empty()) {
++      ref.Set("loc", node->stable_loc);
++    }
++    refs_out.Append(std::move(ref));
++  }
++
++  std::string line(static_cast<size_t>(depth * 2), ' ');
++  line += node->role;
++  if (!node->name.empty()) {
++    line += " \"" + node->name + "\"";
++  }
++  if (!node->value.empty() && node->value != node->name) {
++    line += " value=\"" + node->value + "\"";
++  }
++  if (!node->url.empty()) {
++    line += " url=\"" + node->url + "\"";
++  }
++  if (node->ref_id > 0) {
++    line += " [ref=" + base::NumberToString(node->ref_id) + "]";
++    if (options.include_action_marks) {
++      if (node->role == "textbox" || node->role == "searchbox" ||
++          node->role == "textarea") {
++        line += " [editable]";
++      } else {
++        line += " [clickable]";
++      }
++    }
++    if (!node->stable_loc.empty()) {
++      line += " [loc=" + node->stable_loc + "]";
++    }
++  }
++  line += "\n";
++
++  if (options.max_result_length == 0 ||
++      content_out.size() + line.size() <= options.max_result_length) {
++    content_out += line;
++  }
++
++  for (const auto& child : node->children) {
++    AssignRefsAndSerialize(child.get(), depth + 1, options, counts,
++                           next_ref_id, refs_out, content_out);
++  }
++}
++
++class OneShotSnapshotClient : public content::DevToolsAgentHostClient {
++ public:
++  OneShotSnapshotClient(
++      scoped_refptr<content::DevToolsAgentHost> host,
++      SnapshotOptions options,
++      base::OnceCallback<void(base::DictValue,
++                              std::optional<std::string>,
++                              std::optional<std::string>)> callback)
++      : host_(std::move(host)),
++        options_(std::move(options)),
++        callback_(std::move(callback)) {}
++
++  ~OneShotSnapshotClient() override {
++    if (attached_ && host_) {
++      host_->DetachClient(this);
++    }
++  }
++
++  void Start() {
++    if (!host_ || !host_->AttachClient(this)) {
++      FinishError("Failed to attach to WebContents DevTools host",
++                  "EGO_SNAPSHOT_FAILED");
++      return;
++    }
++    attached_ = true;
++
++    base::DictValue req;
++    req.Set("id", 1);
++    req.Set("method", "Accessibility.getFullAXTree");
++    std::optional<std::string> json = base::WriteJson(req);
++    if (!json.has_value()) {
++      FinishError("Failed to serialize Accessibility.getFullAXTree request",
++                  "EGO_SNAPSHOT_FAILED");
++      return;
++    }
++    host_->DispatchProtocolMessage(this, base::as_byte_span(*json));
++  }
++
++  void DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
++                               base::span<const uint8_t> message) override {
++    std::string raw(reinterpret_cast<const char*>(message.data()),
++                    message.size());
++    std::optional<base::DictValue> dict =
++        base::JSONReader::ReadDict(raw, base::JSON_PARSE_RFC);
++    if (!dict.has_value()) {
++      return;
++    }
++    std::optional<int> id = dict->FindInt("id");
++    if (!id.has_value() || *id != 1) {
++      return;
++    }
++
++    if (const base::DictValue* err = dict->FindDict("error")) {
++      const std::string* msg = err->FindString("message");
++      FinishError(msg ? *msg : "Accessibility.getFullAXTree failed",
++                  "EGO_SNAPSHOT_FAILED");
++      return;
++    }
++
++    const base::DictValue* result = dict->FindDict("result");
++    const base::ListValue* nodes = result ? result->FindList("nodes") : nullptr;
++    if (!nodes) {
++      FinishError("Empty AXTree response", "EGO_SNAPSHOT_FAILED");
++      return;
++    }
++
++    std::map<std::string, RawAxNode> by_id;
++    std::string root_id;
++    std::vector<std::string> subtree_matches;
++
++    for (const base::Value& entry : *nodes) {
++      const base::DictValue* n = entry.GetIfDict();
++      if (!n) continue;
++      const std::string* nid = n->FindString("nodeId");
++      if (!nid || nid->empty()) continue;
++
++      RawAxNode raw_node;
++      raw_node.node_id = *nid;
++      raw_node.ignored = n->FindBool("ignored").value_or(false);
++      raw_node.role = ExtractAxString(n->FindDict("role"));
++      raw_node.name = ExtractAxString(n->FindDict("name"));
++      raw_node.value = ExtractAxString(n->FindDict("value"));
++      if (std::optional<int> bnode = n->FindInt("backendDOMNodeId")) {
++        raw_node.backend_node_id = static_cast<int64_t>(*bnode);
++      }
++      if (const std::string* fid = n->FindString("frameId")) {
++        raw_node.frame_id = *fid;
++      }
++      if (const base::ListValue* props = n->FindList("properties")) {
++        for (const base::Value& pv : *props) {
++          const base::DictValue* p = pv.GetIfDict();
++          if (!p) continue;
++          const std::string* pname = p->FindString("name");
++          if (pname && *pname == "url") {
++            raw_node.url = ExtractAxString(p->FindDict("value"));
++          }
++        }
++      }
++      if (const base::ListValue* children = n->FindList("childIds")) {
++        for (const base::Value& cv : *children) {
++          if (const std::string* cid = cv.GetIfString()) {
++            raw_node.child_ids.push_back(*cid);
++          }
++        }
++      }
++
++      if (root_id.empty()) {
++        root_id = raw_node.node_id;
++      }
++      if (options_.scope == "subtree" &&
++          options_.root_backend_node_id.has_value() &&
++          raw_node.backend_node_id == options_.root_backend_node_id) {
++        subtree_matches.push_back(raw_node.node_id);
++      }
++      by_id.emplace(raw_node.node_id, std::move(raw_node));
++    }
++
++    if (options_.scope == "subtree") {
++      if (subtree_matches.empty()) {
++        FinishError("Snapshot subtree root not found", "EGO_SNAPSHOT_FAILED");
++        return;
++      }
++      if (subtree_matches.size() > 1) {
++        FinishError("Snapshot subtree root is ambiguous across frames",
++                    "EGO_SNAPSHOT_FAILED");
++        return;
++      }
++      root_id = subtree_matches[0];
++    }
++
++    std::set<std::string> visited;
++    std::unique_ptr<CompactNode> compact =
++        BuildCompactTree(root_id, by_id, options_.interactive_only, visited);
++
++    std::map<std::pair<std::string, std::string>, int> counts;
++    CountRoleNames(compact.get(), counts);
++
++    int next_ref = 1;
++    base::ListValue refs_out;
++    std::string content_out;
++    AssignRefsAndSerialize(compact.get(), 0, options_, counts, next_ref,
++                           refs_out, content_out);
++
++    base::DictValue out;
++    out.Set("content", std::move(content_out));
++    out.Set("refs", std::move(refs_out));
++    FinishSuccess(std::move(out));
++  }
++
++  void AgentHostClosed(content::DevToolsAgentHost* agent_host) override {
++    attached_ = false;
++    FinishError("DevToolsAgentHost closed during snapshot",
++                "EGO_SNAPSHOT_FAILED");
++  }
++
++  bool MayAttachToURL(const GURL& url, bool is_webui) override { return true; }
++  bool IsTrusted() override { return true; }
++
++ private:
++  void FinishSuccess(base::DictValue result) {
++    if (attached_ && host_) {
++      host_->DetachClient(this);
++      attached_ = false;
++    }
++    auto cb = std::move(callback_);
++    delete this;
++    if (cb) {
++      std::move(cb).Run(std::move(result), std::nullopt, std::nullopt);
++    }
++  }
++
++  void FinishError(const std::string& msg, const std::string& code) {
++    if (attached_ && host_) {
++      host_->DetachClient(this);
++      attached_ = false;
++    }
++    auto cb = std::move(callback_);
++    delete this;
++    if (cb) {
++      std::move(cb).Run(base::DictValue(), msg, code);
++    }
++  }
++
++  scoped_refptr<content::DevToolsAgentHost> host_;
++  SnapshotOptions options_;
++  base::OnceCallback<void(base::DictValue,
++                          std::optional<std::string>,
++                          std::optional<std::string>)>
++      callback_;
++  bool attached_ = false;
++};
++
++}  // namespace
++
++void CaptureNativeSnapshot(
++    content::WebContents* web_contents,
++    const SnapshotOptions& options,
++    base::OnceCallback<void(base::DictValue result,
++                            std::optional<std::string> error_message,
++                            std::optional<std::string> error_code)> callback) {
++  if (!web_contents) {
++    std::move(callback).Run(base::DictValue(), "WebContents unavailable",
++                            "EGO_WEB_CONTENTS_UNAVAILABLE");
++    return;
++  }
++  scoped_refptr<content::DevToolsAgentHost> host =
++      content::DevToolsAgentHost::GetOrCreateFor(web_contents);
++  if (!host) {
++    std::move(callback).Run(base::DictValue(),
++                            "Unable to create DevToolsAgentHost",
++                            "EGO_SNAPSHOT_FAILED");
++    return;
++  }
++  auto* client =
++      new OneShotSnapshotClient(std::move(host), options, std::move(callback));
++  client->Start();
++}
++
++}  // namespace ego
+diff --git a/chrome/browser/ego/ego_snapshot_builder.h b/chrome/browser/ego/ego_snapshot_builder.h
+new file mode 100644
+index 0000000000..5d5b8482ce
+--- /dev/null
++++ b/chrome/browser/ego/ego_snapshot_builder.h
+@@ -0,0 +1,47 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_EGO_EGO_SNAPSHOT_BUILDER_H_
++#define CHROME_BROWSER_EGO_EGO_SNAPSHOT_BUILDER_H_
++
++#include <cstdint>
++#include <optional>
++#include <string>
++
++#include "base/functional/callback.h"
++#include "base/values.h"
++
++namespace content {
++class WebContents;
++}
++
++namespace ego {
++
++struct SnapshotOptions {
++  std::string scope = "full_page";  // full_page | only_within_viewport | subtree
++  std::optional<int64_t> root_backend_node_id;
++  bool include_action_marks = true;
++  bool interactive_only = false;
++  bool include_stable_locator = true;
++  size_t max_result_length = 0;
++
++  SnapshotOptions();
++  SnapshotOptions(const SnapshotOptions&);
++  SnapshotOptions& operator=(const SnapshotOptions&);
++  ~SnapshotOptions();
++};
++
++// Captures a compact accessibility snapshot + refs ({ content, refs }) from
++// |web_contents| in-process via DevToolsAgentHost without activating or
++// focusing the tab.
++void CaptureNativeSnapshot(
++    content::WebContents* web_contents,
++    const SnapshotOptions& options,
++    base::OnceCallback<void(base::DictValue result,
++                            std::optional<std::string> error_message,
++                            std::optional<std::string> error_code)> callback);
++
++}  // namespace ego
++
++#endif  // CHROME_BROWSER_EGO_EGO_SNAPSHOT_BUILDER_H_
+diff --git a/chrome/browser/ego/ego_task_space_manager.cc b/chrome/browser/ego/ego_task_space_manager.cc
+new file mode 100644
+index 0000000000..00f729c83d
+--- /dev/null
++++ b/chrome/browser/ego/ego_task_space_manager.cc
+@@ -0,0 +1,1011 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ego/ego_task_space_manager.h"
++
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/ego/ego_agent_overlay.h"
++#include "chrome/browser/ego/ego_cdp_bridge.h"
++#include "chrome/browser/ego/ego_snapshot_builder.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/ui/browser_tabstrip.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
++#include "chrome/browser/ui/navigator/browser_navigator_params.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "components/permissions/permission_request.h"
++#include "components/permissions/permission_request_manager.h"
++#include "components/permissions/request_type.h"
++#include "components/version_info/version_info.h"
++#include "content/public/browser/browser_thread.h"
++#include "content/public/browser/devtools_agent_host.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/base/base_window.h"
++#include "ui/base/mojom/window_show_state.mojom.h"
++#include "url/gurl.h"
++
++namespace ego {
++
++namespace {
++
++base::DictValue MakeErrorObject(const std::string& error,
++                                const std::string& error_code) {
++  base::DictValue d;
++  d.Set("error", error);
++  d.Set("error_code", error_code);
++  return d;
++}
++
++std::string MapPermissionRequestType(permissions::RequestType type) {
++  switch (type) {
++    case permissions::RequestType::kNotifications:
++      return "notifications";
++    case permissions::RequestType::kGeolocation:
++      return "location";
++    case permissions::RequestType::kCameraStream:
++      return "camera";
++    case permissions::RequestType::kMicStream:
++      return "microphone";
++    case permissions::RequestType::kCameraPanTiltZoom:
++      return "pan_tilt_zoom_microphone";
++    case permissions::RequestType::kMidiSysex:
++      return "midi";
++    case permissions::RequestType::kRegisterProtocolHandler:
++      return "protocol_handler";
++    case permissions::RequestType::kClipboard:
++      return "clipboard";
++    case permissions::RequestType::kLocalNetwork:
++    case permissions::RequestType::kLoopbackNetwork:
++      return "local_network_access";
++    case permissions::RequestType::kStorageAccess:
++      return "storage_access";
++    case permissions::RequestType::kWindowManagement:
++      return "window_management";
++    case permissions::RequestType::kLocalFonts:
++      return "local_fonts";
++    default:
++      return "permission_prompt";
++  }
++}
++
++}  // namespace
++
++class EgoTaskSpaceManager::PermissionWatcher
++    : public permissions::PermissionRequestManager::Observer {
++ public:
++  PermissionWatcher(
++      permissions::PermissionRequestManager* manager,
++      base::RepeatingCallback<void(const std::string&)> on_prompt)
++      : manager_(manager), on_prompt_(std::move(on_prompt)) {
++    if (manager_) {
++      observation_.Observe(manager_);
++    }
++  }
++
++  ~PermissionWatcher() override = default;
++
++  void OnPromptAdded() override {
++    if (!manager_ || !on_prompt_) {
++      return;
++    }
++    const auto& requests = manager_->Requests();
++    std::string reason = "permission_prompt";
++    if (requests.size() == 1 && requests[0]) {
++      reason = MapPermissionRequestType(requests[0]->request_type());
++    }
++    on_prompt_.Run(reason);
++  }
++
++  void OnPermissionRequestManagerDestructed() override {
++    observation_.Reset();
++    manager_ = nullptr;
++  }
++
++ private:
++  raw_ptr<permissions::PermissionRequestManager> manager_ = nullptr;
++  base::RepeatingCallback<void(const std::string&)> on_prompt_;
++  base::ScopedObservation<permissions::PermissionRequestManager,
++                          permissions::PermissionRequestManager::Observer>
++      observation_{this};
++};
++
++EgoTaskSpaceManager::SpaceRecord::SpaceRecord() = default;
++EgoTaskSpaceManager::SpaceRecord::~SpaceRecord() = default;
++
++EgoTaskSpaceManager::EgoTaskSpaceManager() = default;
++EgoTaskSpaceManager::~EgoTaskSpaceManager() {
++  Shutdown();
++}
++
++void EgoTaskSpaceManager::Start() {
++  if (GlobalBrowserCollection* collection =
++          GlobalBrowserCollection::GetInstance()) {
++    browser_collection_observation_.Observe(collection);
++    collection->ForEach([this](BrowserWindowInterface* browser) {
++      EnsureBrowserTracked(browser);
++      return true;
++    });
++  }
++
++  ipc_server_ = std::make_unique<EgoIpcServer>(
++      content::GetUIThreadTaskRunner({}),
++      base::BindRepeating(&EgoTaskSpaceManager::OnIpcMessage,
++                          weak_factory_.GetWeakPtr()),
++      base::BindRepeating(&EgoTaskSpaceManager::OnIpcDisconnect,
++                          weak_factory_.GetWeakPtr()));
++  ipc_server_->Start();
++}
++
++void EgoTaskSpaceManager::Shutdown() {
++  browser_collection_observation_.Reset();
++  for (auto& [id, space] : spaces_) {
++    DetachSpaceObservers(space.get());
++    if (space->overlay) {
++      space->overlay->Close();
++      space->overlay.reset();
++    }
++  }
++  spaces_.clear();
++  browser_to_space_id_.clear();
++  cdp_bridges_.clear();
++  if (ipc_server_) {
++    ipc_server_->Stop();
++    ipc_server_.reset();
++  }
++}
++
++void EgoTaskSpaceManager::OnBrowserCreated(BrowserWindowInterface* browser) {
++  EnsureBrowserTracked(browser);
++}
++
++void EgoTaskSpaceManager::OnBrowserClosed(BrowserWindowInterface* browser) {
++  auto it = browser_to_space_id_.find(browser);
++  if (it == browser_to_space_id_.end()) {
++    return;
++  }
++  int id = it->second;
++  browser_to_space_id_.erase(it);
++  auto space_it = spaces_.find(id);
++  if (space_it != spaces_.end()) {
++    DetachSpaceObservers(space_it->second.get());
++    if (space_it->second->overlay) {
++      space_it->second->overlay->Close();
++      space_it->second->overlay.reset();
++    }
++    spaces_.erase(space_it);
++  }
++}
++
++void EgoTaskSpaceManager::OnTabStripModelChanged(
++    TabStripModel* tab_strip_model,
++    const TabStripModelChange& change,
++    const TabStripSelectionChange& selection) {
++  SpaceRecord* owner = nullptr;
++  for (auto& [id, space] : spaces_) {
++    if (space->browser && space->browser->GetTabStripModel() == tab_strip_model) {
++      owner = space.get();
++      break;
++    }
++  }
++  if (!owner) {
++    return;
++  }
++
++  if (change.type() == TabStripModelChange::kInserted) {
++    for (const auto& contents : change.GetInsert()->contents) {
++      WatchWebContentsPermissions(owner, contents.contents);
++    }
++  } else if (change.type() == TabStripModelChange::kRemoved) {
++    for (const auto& contents : change.GetRemove()->contents) {
++      owner->permission_watchers.erase(contents.contents);
++    }
++  }
++}
++
++EgoTaskSpaceManager::SpaceRecord* EgoTaskSpaceManager::EnsureBrowserTracked(
++    BrowserWindowInterface* browser) {
++  if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
++    return nullptr;
++  }
++  auto it = browser_to_space_id_.find(browser);
++  if (it != browser_to_space_id_.end()) {
++    return FindSpaceById(it->second);
++  }
++
++  auto record = std::make_unique<SpaceRecord>();
++  record->id = next_space_id_++;
++  record->name = "Space " + base::NumberToString(record->id);
++  record->created_by = "user";
++  record->ownership = "user";
++  record->browser = browser;
++
++  SpaceRecord* raw = record.get();
++  browser_to_space_id_[browser] = record->id;
++  spaces_[record->id] = std::move(record);
++  return raw;
++}
++
++EgoTaskSpaceManager::SpaceRecord* EgoTaskSpaceManager::FindSpaceById(int id) {
++  auto it = spaces_.find(id);
++  return it == spaces_.end() ? nullptr : it->second.get();
++}
++
++EgoTaskSpaceManager::SpaceRecord* EgoTaskSpaceManager::FindSpaceByBrowser(
++    BrowserWindowInterface* browser) {
++  auto it = browser_to_space_id_.find(browser);
++  return it == browser_to_space_id_.end() ? nullptr : FindSpaceById(it->second);
++}
++
++void EgoTaskSpaceManager::AttachSpaceObservers(SpaceRecord* space) {
++  if (!space || !space->browser) {
++    return;
++  }
++  TabStripModel* model = space->browser->GetTabStripModel();
++  if (!model) {
++    return;
++  }
++  model->AddObserver(this);
++  for (int i = 0; i < model->count(); ++i) {
++    WatchWebContentsPermissions(space, model->GetWebContentsAt(i));
++  }
++}
++
++void EgoTaskSpaceManager::DetachSpaceObservers(SpaceRecord* space) {
++  if (!space) {
++    return;
++  }
++  space->permission_watchers.clear();
++  if (space->browser && space->browser->GetTabStripModel()) {
++    space->browser->GetTabStripModel()->RemoveObserver(this);
++  }
++}
++
++void EgoTaskSpaceManager::WatchWebContentsPermissions(
++    SpaceRecord* space,
++    content::WebContents* web_contents) {
++  if (!space || !web_contents || space->ownership != "agent") {
++    return;
++  }
++  if (space->permission_watchers.count(web_contents)) {
++    return;
++  }
++  auto* prm = permissions::PermissionRequestManager::FromWebContents(web_contents);
++  if (!prm) {
++    return;
++  }
++  space->permission_watchers[web_contents] = std::make_unique<PermissionWatcher>(
++      prm,
++      base::BindRepeating(&EgoTaskSpaceManager::OnPermissionPromptAdded,
++                          weak_factory_.GetWeakPtr(), space->id));
++}
++
++void EgoTaskSpaceManager::OnPermissionPromptAdded(
++    int space_id,
++    const std::string& reason_key) {
++  SpaceRecord* space = FindSpaceById(space_id);
++  if (!space || space->ownership != "agent") {
++    return;
++  }
++  space->user_in_control = true;
++  space->user_control_reason = reason_key;
++  if (space->overlay) {
++    space->overlay->SetUserInControl(true, reason_key);
++  }
++  if (space->browser && space->browser->GetWindow()) {
++    space->browser->GetWindow()->Activate();
++  }
++}
++
++void EgoTaskSpaceManager::OnOverlayToggleControl(int space_id, bool to_user) {
++  SpaceRecord* space = FindSpaceById(space_id);
++  if (!space || space->ownership != "agent") {
++    return;
++  }
++  space->user_in_control = to_user;
++  space->user_control_reason = to_user ? "manual_takeover" : "";
++  if (space->overlay) {
++    space->overlay->SetUserInControl(to_user, space->user_control_reason);
++  }
++}
++
++Profile* EgoTaskSpaceManager::ResolveProfile(const std::string& profile_id) {
++  ProfileManager* pm = g_browser_process ? g_browser_process->profile_manager()
++                                         : nullptr;
++  if (!pm) {
++    return nullptr;
++  }
++  if (profile_id.empty() || profile_id == "default") {
++    if (GlobalBrowserCollection* collection =
++            GlobalBrowserCollection::GetInstance()) {
++      if (BrowserWindowInterface* last = collection->GetLastActiveBrowser()) {
++        if (last->GetProfile() && last->GetProfile()->IsRegularProfile()) {
++          return last->GetProfile();
++        }
++      }
++    }
++    return ProfileManager::GetLastUsedProfileIfLoaded();
++  }
++
++  base::FilePath target_path =
++      pm->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(profile_id));
++  if (Profile* loaded = pm->GetProfileByPath(target_path)) {
++    return loaded;
++  }
++
++  // Fallback match by attributes storage directory basename.
++  for (ProfileAttributesEntry* entry :
++       pm->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
++    if (entry && entry->GetPath().BaseName().AsUTF8Unsafe() == profile_id) {
++      return pm->GetProfile(entry->GetPath());
++    }
++  }
++  return nullptr;
++}
++
++std::string EgoTaskSpaceManager::GetProfileId(Profile* profile) const {
++  if (!profile) {
++    return "Default";
++  }
++  return profile->GetPath().BaseName().AsUTF8Unsafe();
++}
++
++std::string EgoTaskSpaceManager::GetProfileDisplayName(Profile* profile) const {
++  if (!profile || !g_browser_process || !g_browser_process->profile_manager()) {
++    return "Default";
++  }
++  ProfileAttributesEntry* entry =
++      g_browser_process->profile_manager()
++          ->GetProfileAttributesStorage()
++          .GetProfileAttributesWithPath(profile->GetPath());
++  if (entry) {
++    return base::UTF16ToUTF8(entry->GetName());
++  }
++  return GetProfileId(profile);
++}
++
++EgoTaskSpaceManager::SpaceRecord* EgoTaskSpaceManager::ValidateAgentSpace(
++    std::optional<int> task_space_id,
++    bool check_user_control,
++    std::string& out_error,
++    std::string& out_error_code) {
++  if (!task_space_id.has_value()) {
++    out_error = "Task space not selected";
++    out_error_code = "EGO_TASK_SPACE_NOT_SELECTED";
++    return nullptr;
++  }
++  SpaceRecord* space = FindSpaceById(*task_space_id);
++  if (!space || !space->browser) {
++    out_error = "Task space not found: " + base::NumberToString(*task_space_id);
++    out_error_code = "EGO_TASK_SPACE_NOT_FOUND";
++    return nullptr;
++  }
++  if (space->ownership != "agent") {
++    out_error = "Task space is not claimed by agent";
++    out_error_code = "EGO_TASK_SPACE_INACTIVE";
++    return nullptr;
++  }
++  if (check_user_control && space->user_in_control) {
++    out_error = space->user_control_reason.empty()
++                    ? "manual_takeover"
++                    : space->user_control_reason;
++    out_error_code = "EGO_TASK_SPACE_USER_IN_CONTROL";
++    return nullptr;
++  }
++  return space;
++}
++
++void EgoTaskSpaceManager::SendResult(EgoIpcServer::ClientId client_id,
++                                     int req_id,
++                                     base::Value result) {
++  if (!ipc_server_) return;
++  base::DictValue msg;
++  msg.Set("reqId", req_id);
++  msg.Set("result", std::move(result));
++  ipc_server_->SendJson(client_id, msg);
++}
++
++void EgoTaskSpaceManager::SendReject(EgoIpcServer::ClientId client_id,
++                                     int req_id,
++                                     const std::string& message,
++                                     const std::string& error_code) {
++  if (!ipc_server_) return;
++  base::DictValue err;
++  err.Set("message", message);
++  err.Set("error_code", error_code);
++  base::DictValue msg;
++  msg.Set("reqId", req_id);
++  msg.Set("reject", std::move(err));
++  ipc_server_->SendJson(client_id, msg);
++}
++
++void EgoTaskSpaceManager::SendCdpMessageEvent(EgoIpcServer::ClientId client_id,
++                                              std::string payload) {
++  if (!ipc_server_) return;
++  base::DictValue msg;
++  msg.Set("event", "cdpMessage");
++  msg.Set("payload", std::move(payload));
++  ipc_server_->SendJson(client_id, msg);
++}
++
++void EgoTaskSpaceManager::SendCdpErrorEvent(EgoIpcServer::ClientId client_id,
++                                            const std::string& message,
++                                            const std::string& error_code) {
++  if (!ipc_server_) return;
++  base::DictValue msg;
++  msg.Set("event", "cdpError");
++  msg.Set("message", message);
++  msg.Set("error_code", error_code);
++  ipc_server_->SendJson(client_id, msg);
++}
++
++void EgoTaskSpaceManager::OnIpcDisconnect(EgoIpcServer::ClientId client_id) {
++  cdp_bridges_.erase(client_id);
++}
++
++void EgoTaskSpaceManager::OnIpcMessage(EgoIpcServer::ClientId client_id,
++                                       base::DictValue msg) {
++  const std::string* method = msg.FindString("method");
++  if (!method) {
++    return;
++  }
++  int req_id = msg.FindInt("reqId").value_or(0);
++  std::optional<int> task_space_id = msg.FindInt("taskSpaceId");
++  const base::DictValue* params_ptr = msg.FindDict("params");
++  base::DictValue empty_params;
++  const base::DictValue& params = params_ptr ? *params_ptr : empty_params;
++
++  if (*method == "getBrowserVersion") {
++    HandleGetBrowserVersion(client_id, req_id);
++  } else if (*method == "listProfiles") {
++    HandleListProfiles(client_id, req_id);
++  } else if (*method == "listTaskSpaces") {
++    HandleListTaskSpaces(client_id, req_id);
++  } else if (*method == "createTaskSpace") {
++    HandleCreateTaskSpace(client_id, req_id, params);
++  } else if (*method == "claimTaskSpace") {
++    HandleClaimTaskSpace(client_id, req_id, params);
++  } else if (*method == "closeTaskSpace") {
++    HandleCloseTaskSpace(client_id, req_id, task_space_id);
++  } else if (*method == "completeTaskSpace") {
++    HandleCompleteTaskSpace(client_id, req_id, task_space_id);
++  } else if (*method == "handOffTaskSpace") {
++    HandleHandOffTaskSpace(client_id, req_id, task_space_id);
++  } else if (*method == "takeOverTaskSpace") {
++    HandleTakeOverTaskSpace(client_id, req_id, task_space_id);
++  } else if (*method == "setAgentTaskState") {
++    HandleSetAgentTaskState(client_id, req_id, task_space_id, params);
++  } else if (*method == "createTab") {
++    HandleCreateTab(client_id, req_id, task_space_id, params);
++  } else if (*method == "listTabs") {
++    HandleListTabs(client_id, req_id, task_space_id);
++  } else if (*method == "snapshot") {
++    HandleSnapshot(client_id, req_id, task_space_id, params);
++  } else if (*method == "animationHighlightMouseToPosition") {
++    HandleHighlightMouse(client_id, req_id, task_space_id, params);
++  } else if (*method == "sendCDPMessage") {
++    HandleSendCdpMessage(client_id, task_space_id, params);
++  } else {
++    SendReject(client_id, req_id, "Unknown method: " + *method,
++               "EGO_OPERATION_FAILED");
++  }
++}
++
++void EgoTaskSpaceManager::HandleGetBrowserVersion(
++    EgoIpcServer::ClientId client_id,
++    int req_id) {
++  base::DictValue res;
++  res.Set("currentVersion",
++          std::string(version_info::GetVersionNumber()) + "-ego-lean");
++  res.Set("updateAvailable", false);
++  SendResult(client_id, req_id, base::Value(std::move(res)));
++}
++
++void EgoTaskSpaceManager::HandleListProfiles(EgoIpcServer::ClientId client_id,
++                                             int req_id) {
++  base::ListValue list;
++  ProfileManager* pm = g_browser_process ? g_browser_process->profile_manager()
++                                         : nullptr;
++  Profile* default_profile = ResolveProfile("");
++  base::FilePath default_path =
++      default_profile ? default_profile->GetPath() : base::FilePath();
++
++  if (pm) {
++    for (ProfileAttributesEntry* entry :
++         pm->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
++      if (!entry || entry->IsOmitted() || entry->IsEphemeral()) {
++        continue;
++      }
++      base::DictValue item;
++      item.Set("id", entry->GetPath().BaseName().AsUTF8Unsafe());
++      item.Set("name", base::UTF16ToUTF8(entry->GetName()));
++      item.Set("isDefault", entry->GetPath() == default_path);
++      list.Append(std::move(item));
++    }
++  }
++
++  base::DictValue res;
++  res.Set("profiles", std::move(list));
++  SendResult(client_id, req_id, base::Value(std::move(res)));
++}
++
++void EgoTaskSpaceManager::HandleListTaskSpaces(EgoIpcServer::ClientId client_id,
++                                               int req_id) {
++  if (GlobalBrowserCollection* collection =
++          GlobalBrowserCollection::GetInstance()) {
++    collection->ForEach([this](BrowserWindowInterface* browser) {
++      EnsureBrowserTracked(browser);
++      return true;
++    });
++  }
++
++  base::ListValue list;
++  for (auto& [id, space] : spaces_) {
++    if (!space->browser) continue;
++    base::DictValue item;
++    item.Set("id", space->id);
++    item.Set("taskId", space->name);
++    item.Set("name", space->name);
++    item.Set("createdBy", space->created_by);
++    item.Set("ownership", space->ownership);
++    item.Set("profileId", GetProfileId(space->browser->GetProfile()));
++    item.Set("profileName", GetProfileDisplayName(space->browser->GetProfile()));
++
++    base::ListValue titles;
++    if (TabStripModel* model = space->browser->GetTabStripModel()) {
++      int limit = std::min(model->count(), 5);
++      for (int i = 0; i < limit; ++i) {
++        if (content::WebContents* wc = model->GetWebContentsAt(i)) {
++          titles.Append(base::UTF16ToUTF8(wc->GetTitle()));
++        }
++      }
++    }
++    item.Set("recentTabTitles", std::move(titles));
++    list.Append(std::move(item));
++  }
++
++  base::DictValue res;
++  res.Set("taskSpaces", std::move(list));
++  SendResult(client_id, req_id, base::Value(std::move(res)));
++}
++
++void EgoTaskSpaceManager::HandleCreateTaskSpace(
++    EgoIpcServer::ClientId client_id,
++    int req_id,
++    const base::DictValue& params) {
++  const std::string* name = params.FindString("name");
++  if (!name || name->empty()) {
++    SendReject(client_id, req_id, "name must be a non-empty string",
++               "EGO_INVALID_ARGUMENT");
++    return;
++  }
++  const std::string* profile_id = params.FindString("profileId");
++  Profile* profile = ResolveProfile(profile_id ? *profile_id : "");
++  if (!profile) {
++    SendResult(client_id, req_id,
++               base::Value(MakeErrorObject("Profile not found",
++                                           "EGO_PROFILE_NOT_FOUND")));
++    return;
++  }
++
++  BrowserWindowCreateParams create_params(BrowserWindowInterface::TYPE_NORMAL,
++                                          profile, /*from_user_gesture=*/false);
++  create_params.initial_show_state = ui::mojom::WindowShowState::kInactive;
++  create_params.omit_from_session_restore = true;
++  create_params.should_trigger_session_restore = false;
++  create_params.user_title = "[AI Space] " + *name;
++
++  BrowserWindowInterface* browser =
++      CreateBrowserWindow(std::move(create_params));
++  if (!browser) {
++    SendResult(client_id, req_id,
++               base::Value(MakeErrorObject("No active browser",
++                                           "EGO_BROWSER_UNAVAILABLE")));
++    return;
++  }
++
++  // Ensure an initial blank tab exists without stealing user focus.
++  chrome::AddAndReturnTabAt(
++      browser, GURL("about:blank"), /*index=*/-1, /*foreground=*/true,
++      /*group=*/std::nullopt, /*pinned=*/false,
++      NavigateParams::WindowAction::kShowWindowInactive);
++  if (browser->GetWindow()) {
++    browser->GetWindow()->ShowInactive();
++  }
++
++  SpaceRecord* space = EnsureBrowserTracked(browser);
++  if (!space) {
++    SendResult(client_id, req_id,
++               base::Value(MakeErrorObject("Failed to register task space",
++                                           "EGO_OPERATION_FAILED")));
++    return;
++  }
++  space->name = *name;
++  space->created_by = "agent";
++  space->ownership = "agent";
++  space->user_in_control = false;
++  space->user_control_reason.clear();
++  space->agent_state = "Agent ready";
++  AttachSpaceObservers(space);
++
++  space->overlay = std::make_unique<EgoAgentOverlay>(
++      browser, space->name,
++      base::BindRepeating(&EgoTaskSpaceManager::OnOverlayToggleControl,
++                          weak_factory_.GetWeakPtr(), space->id));
++
++  base::DictValue res;
++  res.Set("id", space->id);
++  res.Set("taskId", space->name);
++  res.Set("name", space->name);
++  SendResult(client_id, req_id, base::Value(std::move(res)));
++}
++
++void EgoTaskSpaceManager::HandleClaimTaskSpace(
++    EgoIpcServer::ClientId client_id,
++    int req_id,
++    const base::DictValue& params) {
++  std::optional<int> id = params.FindInt("id");
++  if (!id.has_value()) {
++    SendReject(client_id, req_id, "id must be a number", "EGO_INVALID_ARGUMENT");
++    return;
++  }
++  SpaceRecord* space = FindSpaceById(*id);
++  if (!space || !space->browser) {
++    SendResult(
++        client_id, req_id,
++        base::Value(MakeErrorObject(
++            "Task space not found: " + base::NumberToString(*id),
++            "EGO_TASK_SPACE_NOT_FOUND")));
++    return;
++  }
++  if (const std::string* new_name = params.FindString("name")) {
++    if (!new_name->empty()) {
++      space->name = *new_name;
++    }
++  }
++  space->ownership = "agent";
++  space->user_in_control = false;
++  space->user_control_reason.clear();
++  AttachSpaceObservers(space);
++  if (!space->overlay) {
++    space->overlay = std::make_unique<EgoAgentOverlay>(
++        space->browser, space->name,
++        base::BindRepeating(&EgoTaskSpaceManager::OnOverlayToggleControl,
++                            weak_factory_.GetWeakPtr(), space->id));
++  } else {
++    space->overlay->SetSpaceName(space->name);
++    space->overlay->SetUserInControl(false, "");
++  }
++
++  base::DictValue res;
++  res.Set("id", space->id);
++  res.Set("taskId", space->name);
++  res.Set("name", space->name);
++  SendResult(client_id, req_id, base::Value(std::move(res)));
++}
++
++void EgoTaskSpaceManager::HandleCloseTaskSpace(
++    EgoIpcServer::ClientId client_id,
++    int req_id,
++    std::optional<int> task_space_id) {
++  std::string err, code;
++  SpaceRecord* space =
++      ValidateAgentSpace(task_space_id, /*check_user_control=*/true, err, code);
++  if (!space) {
++    SendResult(client_id, req_id, base::Value(MakeErrorObject(err, code)));
++    return;
++  }
++  int id = space->id;
++  BrowserWindowInterface* browser = space->browser;
++  DetachSpaceObservers(space);
++  if (space->overlay) {
++    space->overlay->Close();
++    space->overlay.reset();
++  }
++  if (browser && browser->GetWindow()) {
++    browser->GetWindow()->Close();
++  }
++  SendResult(client_id, req_id,
++             base::Value(base::NumberToString(id) + " task space closed."));
++}
++
++void EgoTaskSpaceManager::HandleCompleteTaskSpace(
++    EgoIpcServer::ClientId client_id,
++    int req_id,
++    std::optional<int> task_space_id) {
++  std::string err, code;
++  SpaceRecord* space =
++      ValidateAgentSpace(task_space_id, /*check_user_control=*/true, err, code);
++  if (!space) {
++    SendResult(client_id, req_id, base::Value(MakeErrorObject(err, code)));
++    return;
++  }
++  int id = space->id;
++  DetachSpaceObservers(space);
++  space->ownership = "user";
++  space->user_in_control = false;
++  space->user_control_reason.clear();
++  if (space->overlay) {
++    space->overlay->Close();
++    space->overlay.reset();
++  }
++  SendResult(client_id, req_id,
++             base::Value(base::NumberToString(id) + " task space completed."));
++}
++
++void EgoTaskSpaceManager::HandleHandOffTaskSpace(
++    EgoIpcServer::ClientId client_id,
++    int req_id,
++    std::optional<int> task_space_id) {
++  std::string err, code;
++  SpaceRecord* space = ValidateAgentSpace(
++      task_space_id, /*check_user_control=*/false, err, code);
++  if (!space) {
++    SendResult(client_id, req_id, base::Value(MakeErrorObject(err, code)));
++    return;
++  }
++  space->user_in_control = true;
++  space->user_control_reason = "manual_takeover";
++  if (space->overlay) {
++    space->overlay->SetUserInControl(true, "manual_takeover");
++  }
++  if (space->browser && space->browser->GetWindow()) {
++    space->browser->GetWindow()->Activate();
++  }
++  SendResult(client_id, req_id,
++             base::Value(base::NumberToString(space->id) +
++                         " has been handed off to the user."));
++}
++
++void EgoTaskSpaceManager::HandleTakeOverTaskSpace(
++    EgoIpcServer::ClientId client_id,
++    int req_id,
++    std::optional<int> task_space_id) {
++  std::string err, code;
++  SpaceRecord* space = ValidateAgentSpace(
++      task_space_id, /*check_user_control=*/false, err, code);
++  if (!space) {
++    SendResult(client_id, req_id, base::Value(MakeErrorObject(err, code)));
++    return;
++  }
++  space->user_in_control = false;
++  space->user_control_reason.clear();
++  if (space->overlay) {
++    space->overlay->SetUserInControl(false, "");
++  }
++  SendResult(client_id, req_id,
++             base::Value(base::NumberToString(space->id) +
++                         " has been taken over by the agent."));
++}
++
++void EgoTaskSpaceManager::HandleSetAgentTaskState(
++    EgoIpcServer::ClientId client_id,
++    int req_id,
++    std::optional<int> task_space_id,
++    const base::DictValue& params) {
++  const std::string* state_text = params.FindString("state");
++  if (!state_text) {
++    SendReject(client_id, req_id, "state must be a string",
++               "EGO_INVALID_ARGUMENT");
++    return;
++  }
++  std::string err, code;
++  SpaceRecord* space =
++      ValidateAgentSpace(task_space_id, /*check_user_control=*/true, err, code);
++  if (!space) {
++    SendResult(client_id, req_id, base::Value(MakeErrorObject(err, code)));
++    return;
++  }
++  space->agent_state = *state_text;
++  if (space->overlay) {
++    space->overlay->SetAgentState(*state_text);
++  }
++  SendResult(client_id, req_id,
++             base::Value(base::NumberToString(space->id) + " state updated."));
++}
++
++void EgoTaskSpaceManager::HandleCreateTab(EgoIpcServer::ClientId client_id,
++                                          int req_id,
++                                          std::optional<int> task_space_id,
++                                          const base::DictValue& params) {
++  const std::string* url_str = params.FindString("url");
++  if (!url_str) {
++    SendReject(client_id, req_id, "url must be a string",
++               "EGO_INVALID_ARGUMENT");
++    return;
++  }
++  std::string err, code;
++  SpaceRecord* space =
++      ValidateAgentSpace(task_space_id, /*check_user_control=*/true, err, code);
++  if (!space) {
++    SendResult(client_id, req_id, base::Value(MakeErrorObject(err, code)));
++    return;
++  }
++
++  content::WebContents* wc = chrome::AddAndReturnTabAt(
++      space->browser, GURL(*url_str), /*index=*/-1, /*foreground=*/false,
++      /*group=*/std::nullopt, /*pinned=*/false,
++      NavigateParams::WindowAction::kShowWindowInactive);
++  if (!wc) {
++    SendResult(client_id, req_id,
++               base::Value(MakeErrorObject("Failed to create tab",
++                                           "EGO_WEB_CONTENTS_UNAVAILABLE")));
++    return;
++  }
++  WatchWebContentsPermissions(space, wc);
++
++  scoped_refptr<content::DevToolsAgentHost> host =
++      content::DevToolsAgentHost::GetOrCreateFor(wc);
++  int tab_index =
++      space->browser->GetTabStripModel()->GetIndexOfWebContents(wc);
++
++  base::DictValue res;
++  res.Set("targetId", host ? host->GetId() : "");
++  res.Set("url", wc->GetVisibleURL().spec());
++  res.Set("index", tab_index);
++  SendResult(client_id, req_id, base::Value(std::move(res)));
++}
++
++void EgoTaskSpaceManager::HandleListTabs(EgoIpcServer::ClientId client_id,
++                                         int req_id,
++                                         std::optional<int> task_space_id) {
++  std::string err, code;
++  SpaceRecord* space =
++      ValidateAgentSpace(task_space_id, /*check_user_control=*/true, err, code);
++  if (!space) {
++    SendResult(client_id, req_id, base::Value(MakeErrorObject(err, code)));
++    return;
++  }
++
++  base::ListValue tabs;
++  TabStripModel* model = space->browser->GetTabStripModel();
++  if (model) {
++    int active_idx = model->active_index();
++    for (int i = 0; i < model->count(); ++i) {
++      content::WebContents* wc = model->GetWebContentsAt(i);
++      if (!wc) continue;
++      scoped_refptr<content::DevToolsAgentHost> host =
++          content::DevToolsAgentHost::GetOrCreateFor(wc);
++      base::DictValue tab;
++      tab.Set("index", i);
++      tab.Set("targetId", host ? host->GetId() : "");
++      tab.Set("url", wc->GetVisibleURL().spec());
++      tab.Set("title", base::UTF16ToUTF8(wc->GetTitle()));
++      tab.Set("active", i == active_idx);
++      tabs.Append(std::move(tab));
++    }
++  }
++
++  base::DictValue res;
++  res.Set("tabs", std::move(tabs));
++  SendResult(client_id, req_id, base::Value(std::move(res)));
++}
++
++void EgoTaskSpaceManager::HandleSnapshot(EgoIpcServer::ClientId client_id,
++                                         int req_id,
++                                         std::optional<int> task_space_id,
++                                         const base::DictValue& params) {
++  std::string err, code;
++  SpaceRecord* space =
++      ValidateAgentSpace(task_space_id, /*check_user_control=*/true, err, code);
++  if (!space) {
++    SendReject(client_id, req_id, err, code);
++    return;
++  }
++
++  TabStripModel* model = space->browser->GetTabStripModel();
++  content::WebContents* wc = model ? model->GetActiveWebContents() : nullptr;
++  if (!wc) {
++    SendReject(client_id, req_id, "No active WebContents in task space",
++               "EGO_WEB_CONTENTS_UNAVAILABLE");
++    return;
++  }
++
++  SnapshotOptions opts;
++  if (const std::string* scope = params.FindString("scope")) {
++    opts.scope = *scope;
++  }
++  if (std::optional<int> root = params.FindInt("root")) {
++    opts.root_backend_node_id = static_cast<int64_t>(*root);
++  }
++  if (std::optional<bool> v = params.FindBool("includeActionMarks")) {
++    opts.include_action_marks = *v;
++  }
++  if (std::optional<bool> v = params.FindBool("interactiveOnly")) {
++    opts.interactive_only = *v;
++  }
++  if (std::optional<bool> v = params.FindBool("includeStableLocator")) {
++    opts.include_stable_locator = *v;
++  }
++  if (std::optional<int> max_len = params.FindInt("maxResultLength")) {
++    if (*max_len > 0) {
++      opts.max_result_length = static_cast<size_t>(*max_len);
++    }
++  }
++
++  CaptureNativeSnapshot(
++      wc, opts,
++      base::BindOnce(
++          [](base::WeakPtr<EgoTaskSpaceManager> self,
++             EgoIpcServer::ClientId cid, int rid, base::DictValue result,
++             std::optional<std::string> err_msg,
++             std::optional<std::string> err_code) {
++            if (!self) return;
++            if (err_msg.has_value()) {
++              self->SendReject(cid, rid, *err_msg,
++                               err_code.value_or("EGO_SNAPSHOT_FAILED"));
++            } else {
++              self->SendResult(cid, rid, base::Value(std::move(result)));
++            }
++          },
++          weak_factory_.GetWeakPtr(), client_id, req_id));
++}
++
++void EgoTaskSpaceManager::HandleHighlightMouse(
++    EgoIpcServer::ClientId client_id,
++    int req_id,
++    std::optional<int> task_space_id,
++    const base::DictValue& params) {
++  std::optional<double> x = params.FindDouble("x");
++  std::optional<double> y = params.FindDouble("y");
++  if (!x.has_value() || !y.has_value()) {
++    SendReject(client_id, req_id, "x and y must be numbers",
++               "EGO_INVALID_ARGUMENT");
++    return;
++  }
++  std::string err, code;
++  SpaceRecord* space =
++      ValidateAgentSpace(task_space_id, /*check_user_control=*/true, err, code);
++  if (!space) {
++    SendResult(client_id, req_id, base::Value(MakeErrorObject(err, code)));
++    return;
++  }
++  if (space->overlay) {
++    space->overlay->HighlightMouseAt(static_cast<int>(*x),
++                                     static_cast<int>(*y));
++  }
++  SendResult(client_id, req_id,
++             base::Value(base::NumberToString(space->id) +
++                         " mouse highlight shown."));
++}
++
++void EgoTaskSpaceManager::HandleSendCdpMessage(
++    EgoIpcServer::ClientId client_id,
++    std::optional<int> task_space_id,
++    const base::DictValue& params) {
++  const std::string* payload = params.FindString("message");
++  if (!payload) {
++    SendCdpErrorEvent(client_id, "message must be a string",
++                      "EGO_INVALID_ARGUMENT");
++    return;
++  }
++
++  std::string err, code;
++  SpaceRecord* space =
++      ValidateAgentSpace(task_space_id, /*check_user_control=*/true, err, code);
++  if (!space) {
++    SendCdpErrorEvent(client_id, err, code);
++    return;
++  }
++
++  auto& bridge = cdp_bridges_[client_id];
++  if (!bridge) {
++    bridge = std::make_unique<EgoCdpBridge>(base::BindRepeating(
++        &EgoTaskSpaceManager::SendCdpMessageEvent, weak_factory_.GetWeakPtr(),
++        client_id));
++  }
++  if (!bridge->SendMessage(*payload)) {
++    SendCdpErrorEvent(client_id, "Browser CDP agent host unavailable",
++                      "EGO_CDP_SEND_FAILED");
++  }
++}
++
++}  // namespace ego
+diff --git a/chrome/browser/ego/ego_task_space_manager.h b/chrome/browser/ego/ego_task_space_manager.h
+new file mode 100644
+index 0000000000..64354838b6
+--- /dev/null
++++ b/chrome/browser/ego/ego_task_space_manager.h
+@@ -0,0 +1,178 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_EGO_EGO_TASK_SPACE_MANAGER_H_
++#define CHROME_BROWSER_EGO_EGO_TASK_SPACE_MANAGER_H_
++
++#include <cstdint>
++#include <map>
++#include <memory>
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/scoped_observation.h"
++#include "base/values.h"
++#include "chrome/browser/ego/ego_ipc_server.h"
++#include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
++#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
++#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
++
++class BrowserWindowInterface;
++class Profile;
++
++namespace content {
++class WebContents;
++}
++
++namespace ego {
++
++class EgoAgentOverlay;
++class EgoCdpBridge;
++
++// Native browser-process host implementing the Ego Lite native bindings
++// contract (TaskSpaces, Profiles, Tabs, Snapshots, User-Control Handoff,
++// Permission Prompt Interception, Native Views Overlay, and Privileged CDP).
++class EgoTaskSpaceManager : public BrowserCollectionObserver,
++                            public TabStripModelObserver {
++ public:
++  EgoTaskSpaceManager();
++  EgoTaskSpaceManager(const EgoTaskSpaceManager&) = delete;
++  EgoTaskSpaceManager& operator=(const EgoTaskSpaceManager&) = delete;
++  ~EgoTaskSpaceManager() override;
++
++  void Start();
++  void Shutdown();
++
++  // BrowserCollectionObserver:
++  void OnBrowserCreated(BrowserWindowInterface* browser) override;
++  void OnBrowserClosed(BrowserWindowInterface* browser) override;
++
++  // TabStripModelObserver:
++  void OnTabStripModelChanged(
++      TabStripModel* tab_strip_model,
++      const TabStripModelChange& change,
++      const TabStripSelectionChange& selection) override;
++
++ private:
++  class PermissionWatcher;
++
++  struct SpaceRecord {
++    int id = 0;
++    std::string name;
++    std::string created_by = "user";   // "user" | "agent"
++    std::string ownership = "user";    // "user" | "agent"
++    bool user_in_control = false;
++    std::string user_control_reason;
++    std::string agent_state = "Agent running";
++    raw_ptr<BrowserWindowInterface> browser = nullptr;
++    std::unique_ptr<EgoAgentOverlay> overlay;
++    std::map<content::WebContents*, std::unique_ptr<PermissionWatcher>>
++        permission_watchers;
++
++    SpaceRecord();
++    ~SpaceRecord();
++  };
++
++  void OnIpcMessage(EgoIpcServer::ClientId client_id, base::DictValue msg);
++  void OnIpcDisconnect(EgoIpcServer::ClientId client_id);
++
++  void SendResult(EgoIpcServer::ClientId client_id,
++                  int req_id,
++                  base::Value result);
++  void SendReject(EgoIpcServer::ClientId client_id,
++                  int req_id,
++                  const std::string& message,
++                  const std::string& error_code);
++  void SendCdpMessageEvent(EgoIpcServer::ClientId client_id,
++                           std::string payload);
++  void SendCdpErrorEvent(EgoIpcServer::ClientId client_id,
++                         const std::string& message,
++                         const std::string& error_code);
++
++  // Command handlers:
++  void HandleGetBrowserVersion(EgoIpcServer::ClientId client_id, int req_id);
++  void HandleListProfiles(EgoIpcServer::ClientId client_id, int req_id);
++  void HandleListTaskSpaces(EgoIpcServer::ClientId client_id, int req_id);
++  void HandleCreateTaskSpace(EgoIpcServer::ClientId client_id,
++                             int req_id,
++                             const base::DictValue& params);
++  void HandleClaimTaskSpace(EgoIpcServer::ClientId client_id,
++                            int req_id,
++                            const base::DictValue& params);
++  void HandleCloseTaskSpace(EgoIpcServer::ClientId client_id,
++                            int req_id,
++                            std::optional<int> task_space_id);
++  void HandleCompleteTaskSpace(EgoIpcServer::ClientId client_id,
++                               int req_id,
++                               std::optional<int> task_space_id);
++  void HandleHandOffTaskSpace(EgoIpcServer::ClientId client_id,
++                              int req_id,
++                              std::optional<int> task_space_id);
++  void HandleTakeOverTaskSpace(EgoIpcServer::ClientId client_id,
++                               int req_id,
++                               std::optional<int> task_space_id);
++  void HandleSetAgentTaskState(EgoIpcServer::ClientId client_id,
++                               int req_id,
++                               std::optional<int> task_space_id,
++                               const base::DictValue& params);
++  void HandleCreateTab(EgoIpcServer::ClientId client_id,
++                       int req_id,
++                       std::optional<int> task_space_id,
++                       const base::DictValue& params);
++  void HandleListTabs(EgoIpcServer::ClientId client_id,
++                      int req_id,
++                      std::optional<int> task_space_id);
++  void HandleSnapshot(EgoIpcServer::ClientId client_id,
++                      int req_id,
++                      std::optional<int> task_space_id,
++                      const base::DictValue& params);
++  void HandleHighlightMouse(EgoIpcServer::ClientId client_id,
++                            int req_id,
++                            std::optional<int> task_space_id,
++                            const base::DictValue& params);
++  void HandleSendCdpMessage(EgoIpcServer::ClientId client_id,
++                            std::optional<int> task_space_id,
++                            const base::DictValue& params);
++
++  // Helpers:
++  SpaceRecord* EnsureBrowserTracked(BrowserWindowInterface* browser);
++  SpaceRecord* FindSpaceById(int id);
++  SpaceRecord* FindSpaceByBrowser(BrowserWindowInterface* browser);
++  Profile* ResolveProfile(const std::string& profile_id);
++  std::string GetProfileId(Profile* profile) const;
++  std::string GetProfileDisplayName(Profile* profile) const;
++
++  // Validates selected Agent-owned TaskSpace and user-control boundary.
++  // Returns nullptr and fills |out_error| if blocked.
++  SpaceRecord* ValidateAgentSpace(std::optional<int> task_space_id,
++                                  bool check_user_control,
++                                  std::string& out_error,
++                                  std::string& out_error_code);
++
++  void AttachSpaceObservers(SpaceRecord* space);
++  void DetachSpaceObservers(SpaceRecord* space);
++  void WatchWebContentsPermissions(SpaceRecord* space,
++                                   content::WebContents* web_contents);
++  void OnPermissionPromptAdded(int space_id, const std::string& reason_key);
++  void OnOverlayToggleControl(int space_id, bool to_user);
++
++  std::unique_ptr<EgoIpcServer> ipc_server_;
++  std::map<EgoIpcServer::ClientId, std::unique_ptr<EgoCdpBridge>> cdp_bridges_;
++
++  int next_space_id_ = 1;
++  std::map<int, std::unique_ptr<SpaceRecord>> spaces_;
++  std::map<BrowserWindowInterface*, int> browser_to_space_id_;
++
++  base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
++      browser_collection_observation_{this};
++
++  base::WeakPtrFactory<EgoTaskSpaceManager> weak_factory_{this};
++};
++
++}  // namespace ego
++
++#endif  // CHROME_BROWSER_EGO_EGO_TASK_SPACE_MANAGER_H_

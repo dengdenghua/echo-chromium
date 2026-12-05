@@ -1,0 +1,3763 @@
+diff --git a/BUILD.gn b/BUILD.gn
+index cdea26b74d..cf29c27aff 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -200,6 +200,7 @@ group("gn_all") {
+         "//components/viz:viz_perftests",
+         "//components/viz:viz_unittests",
+         "//content/shell:content_shell",
++        "//echo_shell:echo_shell",
+         "//content/test:content_browsertests",
+         "//content/test:content_unittests",
+         "//device:device_unittests",
+diff --git a/echo_shell/BUILD.gn b/echo_shell/BUILD.gn
+new file mode 100644
+index 0000000000..991731c49b
+--- /dev/null
++++ b/echo_shell/BUILD.gn
+@@ -0,0 +1,132 @@
++# Copyright 2026 Echo Shell Authors
++# Use of this source code is governed by a BSD-style license.
++
++import("//build/config/ui.gni")
++import("//tools/grit/repack.gni")
++import("//tools/v8_context_snapshot/v8_context_snapshot.gni")
++
++repack("pak") {
++  sources = [
++    "$root_gen_dir/content/content_resources.pak",
++    "$root_gen_dir/net/net_resources.pak",
++    "$root_gen_dir/third_party/blink/public/resources/blink_resources.pak",
++    "$root_gen_dir/third_party/blink/public/resources/blink_scaled_resources_100_percent.pak",
++    "$root_gen_dir/third_party/blink/public/strings/blink_strings_en-US.pak",
++    "$root_gen_dir/ui/resources/ui_resources_100_percent.pak",
++    "$root_gen_dir/ui/strings/app_locale_settings_en-US.pak",
++    "$root_gen_dir/ui/strings/ax_strings_en-US.pak",
++    "$root_gen_dir/ui/strings/ui_strings_en-US.pak",
++    "$root_gen_dir/ui/views/resources/views_resources_100_percent.pak",
++  ]
++
++  deps = [
++    "//content:content_resources",
++    "//net:net_resources",
++    "//third_party/blink/public:resources",
++    "//third_party/blink/public:scaled_resources_100_percent",
++    "//third_party/blink/public/strings",
++    "//ui/resources",
++    "//ui/strings",
++    "//ui/views/resources",
++  ]
++
++  output = "$root_out_dir/echo_shell.pak"
++}
++
++source_set("echo_shell_lib") {
++  sources = [
++    "app/echo_main_delegate.cc",
++    "app/echo_main_delegate.h",
++    "browser/echo_browser_context.cc",
++    "browser/echo_browser_context.h",
++    "browser/echo_browser_main_parts.cc",
++    "browser/echo_browser_main_parts.h",
++    "browser/echo_browser_window.cc",
++    "browser/echo_browser_window.h",
++    "browser/echo_content_browser_client.cc",
++    "browser/echo_content_browser_client.h",
++    "browser/echo_ipc_server.cc",
++    "browser/echo_ipc_server.h",
++    "browser/echo_shell_manager.cc",
++    "browser/echo_shell_manager.h",
++    "browser/echo_tray_and_dialog_win.cc",
++    "browser/echo_tray_and_dialog_win.h",
++    "browser/echo_url_loader_factory.cc",
++    "browser/echo_url_loader_factory.h",
++    "common/echo_content_client.cc",
++    "common/echo_content_client.h",
++    "common/echo_switches.h",
++    "renderer/echo_content_renderer_client.cc",
++    "renderer/echo_content_renderer_client.h",
++    "renderer/echo_render_frame_observer.cc",
++    "renderer/echo_render_frame_observer.h",
++  ]
++
++  deps = [
++    "//base",
++    "//components/keyed_service/content",
++    "//components/keyed_service/core",
++    "//components/memory_system",
++    "//components/version_info",
++    "//content/public/app",
++    "//content/public/browser",
++    "//content/public/common",
++    "//content/public/renderer",
++    "//echo_shell/common:mojom",
++    "//gin",
++    "//mojo/public/cpp/bindings",
++    "//net",
++    "//services/network/public/cpp",
++    "//services/network/public/mojom",
++    "//skia",
++    "//third_party/blink/public:blink_headers",
++    "//third_party/blink/public/common",
++    "//ui/aura",
++    "//ui/base",
++    "//ui/display",
++    "//ui/gfx",
++    "//ui/gfx/geometry",
++    "//ui/views",
++    "//ui/views/controls/webview",
++    "//ui/wm",
++    "//url",
++    "//v8",
++  ]
++
++  if (is_win) {
++    libs = [
++      "comdlg32.lib",
++      "ole32.lib",
++      "shell32.lib",
++      "user32.lib",
++    ]
++  }
++}
++
++executable("echo_shell") {
++  sources = [ "app/echo_main.cc" ]
++
++  deps = [
++    ":echo_shell_lib",
++    ":pak",
++    "//base",
++    "//build/win:default_exe_manifest",
++    "//content/public/app",
++    "//sandbox",
++  ]
++
++  data_deps = [
++    ":pak",
++    "//third_party/angle:libEGL",
++    "//third_party/angle:libGLESv2",
++    "//third_party/icu:icudata",
++    "//tools/v8_context_snapshot",
++  ]
++
++  if (is_win) {
++    configs -= [ "//build/config/win:console" ]
++    configs += [ "//build/config/win:windowed" ]
++    configs += [ "//build/config/win:delayloads" ]
++    ldflags = [ "/STACK:0x800000" ]
++  }
++}
+diff --git a/echo_shell/app/echo_main.cc b/echo_shell/app/echo_main.cc
+new file mode 100644
+index 0000000000..4b51ee938a
+--- /dev/null
++++ b/echo_shell/app/echo_main.cc
+@@ -0,0 +1,29 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#include <windows.h>
++
++#include <utility>
++
++#include "base/command_line.h"
++#include "base/win/dark_mode_support.h"
++#include "base/win/win_util.h"
++#include "content/public/app/content_main.h"
++#include "content/public/app/sandbox_helper_win.h"
++#include "echo_shell/app/echo_main_delegate.h"
++#include "sandbox/win/src/sandbox_types.h"
++
++int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, wchar_t*, int) {
++  base::win::PinUser32();
++  base::win::AllowDarkModeForApp(true);
++
++  base::CommandLine::Init(0, nullptr);
++  sandbox::SandboxInterfaceInfo sandbox_info = {nullptr};
++  content::InitializeSandboxInfo(&sandbox_info);
++
++  echo::EchoMainDelegate delegate;
++  content::ContentMainParams params(&delegate);
++  params.instance = instance;
++  params.sandbox_info = &sandbox_info;
++  return content::ContentMain(std::move(params));
++}
+diff --git a/echo_shell/app/echo_main_delegate.cc b/echo_shell/app/echo_main_delegate.cc
+new file mode 100644
+index 0000000000..473df044d1
+--- /dev/null
++++ b/echo_shell/app/echo_main_delegate.cc
+@@ -0,0 +1,82 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#include "echo_shell/app/echo_main_delegate.h"
++
++#include <memory>
++
++#include "base/base_paths.h"
++#include "base/command_line.h"
++#include "base/files/file_path.h"
++#include "base/logging.h"
++#include "base/logging/logging_settings.h"
++#include "base/path_service.h"
++#include "base/win/win_util.h"
++#include "components/memory_system/initializer.h"
++#include "components/memory_system/parameters.h"
++#include "content/public/common/content_switches.h"
++#include "echo_shell/browser/echo_content_browser_client.h"
++#include "echo_shell/common/echo_content_client.h"
++#include "echo_shell/renderer/echo_content_renderer_client.h"
++#include "ui/base/resource/resource_bundle.h"
++
++namespace echo {
++
++EchoMainDelegate::EchoMainDelegate() = default;
++EchoMainDelegate::~EchoMainDelegate() = default;
++
++std::optional<int> EchoMainDelegate::BasicStartupComplete() {
++  base::win::EnableStrictHandleCheckingForCurrentProcess();
++
++  logging::LoggingSettings settings;
++  settings.logging_dest = logging::LOG_TO_SYSTEM_DEBUG_LOG |
++                          logging::LOG_TO_STDERR;
++  logging::InitLogging(settings);
++  return std::nullopt;
++}
++
++void EchoMainDelegate::PreSandboxStartup() {
++  InitializeResourceBundle();
++}
++
++void EchoMainDelegate::InitializeResourceBundle() {
++  base::FilePath pak_file;
++  if (base::PathService::Get(base::DIR_ASSETS, &pak_file)) {
++    pak_file = pak_file.Append(FILE_PATH_LITERAL("echo_shell.pak"));
++    ui::ResourceBundle::InitSharedInstanceWithPakPath(pak_file);
++  }
++}
++
++std::optional<int> EchoMainDelegate::PostEarlyInitialization(
++    InvokedIn invoked_in) {
++  const std::string process_type =
++      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++          switches::kProcessType);
++  memory_system::Initializer()
++      .SetDispatcherParameters(
++          memory_system::DispatcherParameters::
++              PoissonAllocationSamplerInclusion::kDynamic,
++          memory_system::DispatcherParameters::
++              AllocationTraceRecorderInclusion::kIgnore,
++          process_type)
++      .Initialize(memory_system_);
++  return std::nullopt;
++}
++
++content::ContentClient* EchoMainDelegate::CreateContentClient() {
++  content_client_ = std::make_unique<EchoContentClient>();
++  return content_client_.get();
++}
++
++content::ContentBrowserClient* EchoMainDelegate::CreateContentBrowserClient() {
++  browser_client_ = std::make_unique<EchoContentBrowserClient>();
++  return browser_client_.get();
++}
++
++content::ContentRendererClient*
++EchoMainDelegate::CreateContentRendererClient() {
++  renderer_client_ = std::make_unique<EchoContentRendererClient>();
++  return renderer_client_.get();
++}
++
++}  // namespace echo
+diff --git a/echo_shell/app/echo_main_delegate.h b/echo_shell/app/echo_main_delegate.h
+new file mode 100644
+index 0000000000..ce35d6fe0b
+--- /dev/null
++++ b/echo_shell/app/echo_main_delegate.h
+@@ -0,0 +1,48 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#ifndef ECHO_SHELL_APP_ECHO_MAIN_DELEGATE_H_
++#define ECHO_SHELL_APP_ECHO_MAIN_DELEGATE_H_
++
++#include <memory>
++#include <optional>
++#include <string>
++#include <variant>
++
++#include "components/memory_system/memory_system.h"
++#include "content/public/app/content_main_delegate.h"
++
++namespace echo {
++
++class EchoContentClient;
++class EchoContentBrowserClient;
++class EchoContentRendererClient;
++
++class EchoMainDelegate : public content::ContentMainDelegate {
++ public:
++  EchoMainDelegate();
++  ~EchoMainDelegate() override;
++
++  EchoMainDelegate(const EchoMainDelegate&) = delete;
++  EchoMainDelegate& operator=(const EchoMainDelegate&) = delete;
++
++  // content::ContentMainDelegate:
++  std::optional<int> BasicStartupComplete() override;
++  void PreSandboxStartup() override;
++  std::optional<int> PostEarlyInitialization(InvokedIn invoked_in) override;
++  content::ContentClient* CreateContentClient() override;
++  content::ContentBrowserClient* CreateContentBrowserClient() override;
++  content::ContentRendererClient* CreateContentRendererClient() override;
++
++ private:
++  void InitializeResourceBundle();
++
++  std::unique_ptr<EchoContentClient> content_client_;
++  std::unique_ptr<EchoContentBrowserClient> browser_client_;
++  std::unique_ptr<EchoContentRendererClient> renderer_client_;
++  memory_system::MemorySystem memory_system_;
++};
++
++}  // namespace echo
++
++#endif  // ECHO_SHELL_APP_ECHO_MAIN_DELEGATE_H_
+diff --git a/echo_shell/browser/echo_browser_context.cc b/echo_shell/browser/echo_browser_context.cc
+new file mode 100644
+index 0000000000..739a3fcd1c
+--- /dev/null
++++ b/echo_shell/browser/echo_browser_context.cc
+@@ -0,0 +1,113 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#include "echo_shell/browser/echo_browser_context.h"
++
++#include "base/files/file_util.h"
++#include "components/keyed_service/content/browser_context_dependency_manager.h"
++#include "components/keyed_service/core/simple_dependency_manager.h"
++#include "components/keyed_service/core/simple_factory_key.h"
++#include "components/keyed_service/core/simple_key_map.h"
++
++#include "content/public/browser/zoom_level_delegate.h"
++
++namespace echo {
++
++EchoBrowserContext::EchoBrowserContext(const base::FilePath& user_data_dir,
++                                       bool off_the_record)
++    : path_(user_data_dir), off_the_record_(off_the_record) {
++  if (!path_.empty()) {
++    base::CreateDirectory(path_);
++  }
++  key_ = std::make_unique<SimpleFactoryKey>(path_, off_the_record_);
++  SimpleKeyMap::GetInstance()->Associate(this, key_.get());
++  BrowserContextDependencyManager::GetInstance()->CreateBrowserContextServices(
++      this);
++}
++
++EchoBrowserContext::~EchoBrowserContext() {
++  NotifyWillBeDestroyed();
++  DependencyManager::PerformInterlockedTwoPhaseShutdown(
++      BrowserContextDependencyManager::GetInstance(), this,
++      SimpleDependencyManager::GetInstance(), key_.get());
++  SimpleKeyMap::GetInstance()->Dissociate(this);
++  ShutdownStoragePartitions();
++}
++
++std::unique_ptr<content::ZoomLevelDelegate>
++EchoBrowserContext::CreateZoomLevelDelegate(
++    const base::FilePath& partition_path) {
++  return nullptr;
++}
++
++base::FilePath EchoBrowserContext::GetPath() const {
++  return path_;
++}
++
++bool EchoBrowserContext::IsOffTheRecord() {
++  return off_the_record_;
++}
++
++content::DownloadManagerDelegate*
++EchoBrowserContext::GetDownloadManagerDelegate() {
++  return nullptr;
++}
++
++content::BrowserPluginGuestManager* EchoBrowserContext::GetGuestManager() {
++  return nullptr;
++}
++
++storage::SpecialStoragePolicy*
++EchoBrowserContext::GetSpecialStoragePolicy() {
++  return nullptr;
++}
++
++content::PlatformNotificationService*
++EchoBrowserContext::GetPlatformNotificationService() {
++  return nullptr;
++}
++
++content::PushMessagingService* EchoBrowserContext::GetPushMessagingService() {
++  return nullptr;
++}
++
++content::StorageNotificationService*
++EchoBrowserContext::GetStorageNotificationService() {
++  return nullptr;
++}
++
++content::SSLHostStateDelegate* EchoBrowserContext::GetSSLHostStateDelegate() {
++  return nullptr;
++}
++
++content::PermissionControllerDelegate*
++EchoBrowserContext::GetPermissionControllerDelegate() {
++  return nullptr;
++}
++
++content::ClientHintsControllerDelegate*
++EchoBrowserContext::GetClientHintsControllerDelegate() {
++  return nullptr;
++}
++
++content::BackgroundFetchDelegate*
++EchoBrowserContext::GetBackgroundFetchDelegate() {
++  return nullptr;
++}
++
++content::BackgroundSyncController*
++EchoBrowserContext::GetBackgroundSyncController() {
++  return nullptr;
++}
++
++content::BrowsingDataRemoverDelegate*
++EchoBrowserContext::GetBrowsingDataRemoverDelegate() {
++  return nullptr;
++}
++
++content::ReduceAcceptLanguageControllerDelegate*
++EchoBrowserContext::GetReduceAcceptLanguageControllerDelegate() {
++  return nullptr;
++}
++
++}  // namespace echo
+diff --git a/echo_shell/browser/echo_browser_context.h b/echo_shell/browser/echo_browser_context.h
+new file mode 100644
+index 0000000000..0c4e050551
+--- /dev/null
++++ b/echo_shell/browser/echo_browser_context.h
+@@ -0,0 +1,57 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#ifndef ECHO_SHELL_BROWSER_ECHO_BROWSER_CONTEXT_H_
++#define ECHO_SHELL_BROWSER_ECHO_BROWSER_CONTEXT_H_
++
++#include <memory>
++
++#include "base/files/file_path.h"
++#include "content/public/browser/browser_context.h"
++
++class SimpleFactoryKey;
++
++namespace echo {
++
++class EchoBrowserContext : public content::BrowserContext {
++ public:
++  explicit EchoBrowserContext(const base::FilePath& user_data_dir,
++                              bool off_the_record = false);
++  ~EchoBrowserContext() override;
++
++  EchoBrowserContext(const EchoBrowserContext&) = delete;
++  EchoBrowserContext& operator=(const EchoBrowserContext&) = delete;
++
++  // content::BrowserContext:
++  std::unique_ptr<content::ZoomLevelDelegate> CreateZoomLevelDelegate(
++      const base::FilePath& partition_path) override;
++  base::FilePath GetPath() const override;
++  bool IsOffTheRecord() override;
++  content::DownloadManagerDelegate* GetDownloadManagerDelegate() override;
++  content::BrowserPluginGuestManager* GetGuestManager() override;
++  storage::SpecialStoragePolicy* GetSpecialStoragePolicy() override;
++  content::PlatformNotificationService* GetPlatformNotificationService()
++      override;
++  content::PushMessagingService* GetPushMessagingService() override;
++  content::StorageNotificationService* GetStorageNotificationService() override;
++  content::SSLHostStateDelegate* GetSSLHostStateDelegate() override;
++  content::PermissionControllerDelegate* GetPermissionControllerDelegate()
++      override;
++  content::ClientHintsControllerDelegate* GetClientHintsControllerDelegate()
++      override;
++  content::BackgroundFetchDelegate* GetBackgroundFetchDelegate() override;
++  content::BackgroundSyncController* GetBackgroundSyncController() override;
++  content::BrowsingDataRemoverDelegate* GetBrowsingDataRemoverDelegate()
++      override;
++  content::ReduceAcceptLanguageControllerDelegate*
++  GetReduceAcceptLanguageControllerDelegate() override;
++
++ private:
++  base::FilePath path_;
++  bool off_the_record_;
++  std::unique_ptr<SimpleFactoryKey> key_;
++};
++
++}  // namespace echo
++
++#endif  // ECHO_SHELL_BROWSER_ECHO_BROWSER_CONTEXT_H_
+diff --git a/echo_shell/browser/echo_browser_main_parts.cc b/echo_shell/browser/echo_browser_main_parts.cc
+new file mode 100644
+index 0000000000..fda8bef747
+--- /dev/null
++++ b/echo_shell/browser/echo_browser_main_parts.cc
+@@ -0,0 +1,172 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#include "echo_shell/browser/echo_browser_main_parts.h"
++
++#include <string>
++#include <utility>
++
++#include "base/base_paths.h"
++#include "base/command_line.h"
++#include "base/environment.h"
++#include "base/files/file_path.h"
++#include "base/functional/bind.h"
++#include "base/path_service.h"
++#include "base/run_loop.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/values.h"
++#include "content/public/browser/render_frame_host.h"
++#include "echo_shell/browser/echo_browser_context.h"
++#include "echo_shell/browser/echo_shell_manager.h"
++#include "echo_shell/common/echo_switches.h"
++#include "ui/display/screen.h"
++#include "ui/views/views_delegate.h"
++#include "ui/views/widget/desktop_aura/desktop_native_widget_aura.h"
++#include "ui/views/widget/desktop_aura/desktop_screen.h"
++#include "ui/views/widget/native_widget_aura.h"
++#include "ui/wm/core/wm_state.h"
++
++namespace echo {
++
++namespace {
++
++class EchoViewsDelegate : public views::ViewsDelegate {
++ public:
++  EchoViewsDelegate() = default;
++  ~EchoViewsDelegate() override = default;
++
++  void OnBeforeWidgetInit(
++      views::Widget::InitParams* params,
++      views::internal::NativeWidgetDelegate* delegate) override {
++    if (params->native_widget) {
++      return;
++    }
++    if (params->parent &&
++        params->type != views::Widget::InitParams::TYPE_MENU &&
++        params->type != views::Widget::InitParams::TYPE_TOOLTIP) {
++      params->native_widget = new views::NativeWidgetAura(delegate);
++    } else {
++      params->native_widget = new views::DesktopNativeWidgetAura(delegate);
++    }
++  }
++};
++
++base::FilePath ResolveUserDataDir() {
++  const base::CommandLine& cmd = *base::CommandLine::ForCurrentProcess();
++  if (cmd.HasSwitch(switches::kUserDataDir)) {
++    base::FilePath custom = cmd.GetSwitchValuePath(switches::kUserDataDir);
++    if (!custom.empty()) {
++      return custom;
++    }
++  }
++  base::FilePath local_app_data;
++  if (base::PathService::Get(base::DIR_LOCAL_APP_DATA, &local_app_data)) {
++    return local_app_data.AppendASCII("EchoShell").AppendASCII("User Data");
++  }
++  base::FilePath exe_dir;
++  base::PathService::Get(base::DIR_EXE, &exe_dir);
++  return exe_dir.AppendASCII("echo_user_data");
++}
++
++std::string ResolvePipeName() {
++  const base::CommandLine& cmd = *base::CommandLine::ForCurrentProcess();
++  if (cmd.HasSwitch(switches::kEchoPipe)) {
++    std::string p = cmd.GetSwitchValueASCII(switches::kEchoPipe);
++    if (!p.empty()) {
++      return p;
++    }
++  }
++  auto env = base::Environment::Create();
++  if (auto val = env->GetVar("ECHO_SHELL_PIPE_NAME");
++      val.has_value() && !val->empty()) {
++    return *val;
++  }
++  return switches::kDefaultPipeName;
++}
++
++}  // namespace
++
++EchoBrowserMainParts::EchoBrowserMainParts() = default;
++EchoBrowserMainParts::~EchoBrowserMainParts() = default;
++
++int EchoBrowserMainParts::PreMainMessageLoopRun() {
++  wm_state_ = std::make_unique<wm::WMState>();
++  if (!display::Screen::HasScreen()) {
++    screen_ = views::CreateDesktopScreen();
++  }
++  views_delegate_ = std::make_unique<EchoViewsDelegate>();
++
++  content::RenderFrameHost::AllowInjectingJavaScript();
++
++  browser_context_ = std::make_unique<EchoBrowserContext>(ResolveUserDataDir());
++  shell_manager_ = std::make_unique<EchoShellManager>(
++      browser_context_.get(),
++      base::BindOnce(&EchoBrowserMainParts::QuitMainLoop,
++                     base::Unretained(this)));
++
++  const base::CommandLine& cmd = *base::CommandLine::ForCurrentProcess();
++  if (cmd.HasSwitch(switches::kAppRoot)) {
++    shell_manager_->SetAppRoot(cmd.GetSwitchValuePath(switches::kAppRoot));
++  }
++
++  shell_manager_->Start(ResolvePipeName());
++
++  // Standalone mode: open a window automatically if --app-url or --app-root
++  // was passed on the command line (without waiting for an external Node host).
++  if (cmd.HasSwitch(switches::kAppUrl) ||
++      (cmd.HasSwitch(switches::kAppRoot) &&
++       !cmd.HasSwitch(switches::kEchoPipe))) {
++    base::DictValue opts;
++    std::string url = cmd.HasSwitch(switches::kAppUrl)
++                          ? cmd.GetSwitchValueASCII(switches::kAppUrl)
++                          : "app://app/index.html";
++    opts.Set("url", url);
++    if (cmd.HasSwitch(switches::kAppTitle)) {
++      opts.Set("title", cmd.GetSwitchValueASCII(switches::kAppTitle));
++    }
++    if (cmd.HasSwitch(switches::kFrameless)) {
++      opts.Set("frame", false);
++    }
++    int w = 0;
++    if (cmd.HasSwitch(switches::kWindowWidth) &&
++        base::StringToInt(cmd.GetSwitchValueASCII(switches::kWindowWidth),
++                          &w) &&
++        w > 0) {
++      opts.Set("width", w);
++    }
++    int h = 0;
++    if (cmd.HasSwitch(switches::kWindowHeight) &&
++        base::StringToInt(cmd.GetSwitchValueASCII(switches::kWindowHeight),
++                          &h) &&
++        h > 0) {
++      opts.Set("height", h);
++    }
++    shell_manager_->CreateBrowserWindow(opts);
++  }
++
++  return 0;
++}
++
++void EchoBrowserMainParts::WillRunMainMessageLoop(
++    std::unique_ptr<base::RunLoop>& run_loop) {
++  quit_closure_ = run_loop->QuitClosure();
++}
++
++void EchoBrowserMainParts::PostMainMessageLoopRun() {
++  if (shell_manager_) {
++    shell_manager_->Shutdown();
++    shell_manager_.reset();
++  }
++  browser_context_.reset();
++  views_delegate_.reset();
++  screen_.reset();
++  wm_state_.reset();
++}
++
++void EchoBrowserMainParts::QuitMainLoop() {
++  if (quit_closure_) {
++    std::move(quit_closure_).Run();
++  }
++}
++
++}  // namespace echo
+diff --git a/echo_shell/browser/echo_browser_main_parts.h b/echo_shell/browser/echo_browser_main_parts.h
+new file mode 100644
+index 0000000000..8e96571ddf
+--- /dev/null
++++ b/echo_shell/browser/echo_browser_main_parts.h
+@@ -0,0 +1,60 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#ifndef ECHO_SHELL_BROWSER_ECHO_BROWSER_MAIN_PARTS_H_
++#define ECHO_SHELL_BROWSER_ECHO_BROWSER_MAIN_PARTS_H_
++
++#include <memory>
++
++#include "base/functional/callback.h"
++#include "content/public/browser/browser_main_parts.h"
++
++namespace display {
++class Screen;
++}
++
++namespace views {
++class ViewsDelegate;
++}
++
++namespace wm {
++class WMState;
++}
++
++namespace echo {
++
++class EchoBrowserContext;
++class EchoShellManager;
++
++class EchoBrowserMainParts : public content::BrowserMainParts {
++ public:
++  EchoBrowserMainParts();
++  ~EchoBrowserMainParts() override;
++
++  EchoBrowserMainParts(const EchoBrowserMainParts&) = delete;
++  EchoBrowserMainParts& operator=(const EchoBrowserMainParts&) = delete;
++
++  EchoBrowserContext* browser_context() const { return browser_context_.get(); }
++  EchoShellManager* shell_manager() const { return shell_manager_.get(); }
++
++  // content::BrowserMainParts:
++  int PreMainMessageLoopRun() override;
++  void WillRunMainMessageLoop(
++      std::unique_ptr<base::RunLoop>& run_loop) override;
++  void PostMainMessageLoopRun() override;
++
++ private:
++  void QuitMainLoop();
++
++  std::unique_ptr<wm::WMState> wm_state_;
++  std::unique_ptr<display::Screen> screen_;
++  std::unique_ptr<views::ViewsDelegate> views_delegate_;
++
++  std::unique_ptr<EchoBrowserContext> browser_context_;
++  std::unique_ptr<EchoShellManager> shell_manager_;
++  base::OnceClosure quit_closure_;
++};
++
++}  // namespace echo
++
++#endif  // ECHO_SHELL_BROWSER_ECHO_BROWSER_MAIN_PARTS_H_
+diff --git a/echo_shell/browser/echo_browser_window.cc b/echo_shell/browser/echo_browser_window.cc
+new file mode 100644
+index 0000000000..1930a0d8fb
+--- /dev/null
++++ b/echo_shell/browser/echo_browser_window.cc
+@@ -0,0 +1,265 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#include "echo_shell/browser/echo_browser_window.h"
++
++#include <utility>
++
++#include "base/files/file_path.h"
++#include "base/strings/utf_string_conversions.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/navigation_entry.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/web_contents.h"
++#include "net/base/filename_util.h"
++#include "ui/aura/window.h"
++#include "ui/aura/window_tree_host.h"
++#include "ui/base/page_transition_types.h"
++#include "ui/views/background.h"
++#include "ui/views/controls/webview/web_contents_set_background_color.h"
++#include "ui/views/controls/webview/webview.h"
++#include "ui/views/layout/fill_layout.h"
++#include "ui/views/widget/widget_delegate.h"
++#include "url/gurl.h"
++
++namespace echo {
++
++EchoBrowserWindow::EchoBrowserWindow(int window_id,
++                                     content::BrowserContext* browser_context,
++                                     const WindowCreateOptions& options,
++                                     EventCallback on_event,
++                                     ClosedCallback on_closed)
++    : window_id_(window_id),
++      on_event_(std::move(on_event)),
++      on_closed_(std::move(on_closed)) {
++  content::WebContents::CreateParams wc_params(browser_context);
++  web_contents_ = content::WebContents::Create(wc_params);
++  web_contents_->SetDelegate(this);
++  content::WebContentsObserver::Observe(web_contents_.get());
++
++  views::WebContentsSetBackgroundColor::CreateForWebContentsWithColor(
++      web_contents_.get(), options.background_color);
++
++  auto root_view = std::make_unique<views::View>();
++  root_view->SetLayoutManager(std::make_unique<views::FillLayout>());
++  root_view->SetBackground(
++      views::CreateSolidBackground(options.background_color));
++
++  auto web_view = std::make_unique<views::WebView>(browser_context);
++  web_view->SetWebContents(web_contents_.get());
++  web_view_ = root_view->AddChildView(std::move(web_view));
++
++  widget_delegate_ = std::make_unique<views::WidgetDelegate>();
++  widget_delegate_->SetTitle(base::UTF8ToUTF16(options.title));
++  widget_delegate_->SetContentsView(std::move(root_view));
++  widget_delegate_->SetCanResize(options.resizable);
++  widget_delegate_->SetCanMaximize(options.resizable);
++  widget_delegate_->SetCanMinimize(true);
++  widget_delegate_->SetShowCloseButton(options.frame);
++  widget_delegate_->SetShowTitle(options.frame);
++
++  widget_ = std::make_unique<views::Widget>();
++  views::Widget::InitParams params(
++      views::Widget::InitParams::CLIENT_OWNS_WIDGET,
++      options.frame ? views::Widget::InitParams::TYPE_WINDOW
++                    : views::Widget::InitParams::TYPE_WINDOW_FRAMELESS);
++  params.delegate = widget_delegate_.get();
++  params.remove_standard_frame = !options.frame;
++  params.z_order = options.always_on_top ? ui::ZOrderLevel::kFloatingWindow
++                                         : ui::ZOrderLevel::kNormal;
++
++  int x = options.x.value_or(120);
++  int y = options.y.value_or(80);
++  params.bounds = gfx::Rect(x, y, options.width, options.height);
++
++  widget_->Init(std::move(params));
++  widget_->AddObserver(this);
++
++  if (options.show) {
++    Show();
++  }
++}
++
++EchoBrowserWindow::~EchoBrowserWindow() {
++  content::WebContentsObserver::Observe(nullptr);
++  if (widget_) {
++    widget_->RemoveObserver(this);
++    if (!widget_->IsClosed()) {
++      widget_->CloseNow();
++    }
++    widget_.reset();
++  }
++  web_contents_.reset();
++}
++
++HWND EchoBrowserWindow::GetHwnd() const {
++  if (!widget_ || !widget_->GetNativeWindow()) {
++    return nullptr;
++  }
++  auto* host = widget_->GetNativeWindow()->GetHost();
++  return host ? host->GetAcceleratedWidget() : nullptr;
++}
++
++void EchoBrowserWindow::LoadURL(const std::string& url) {
++  if (!web_contents_) {
++    return;
++  }
++  GURL gurl(url);
++  if (!gurl.is_valid()) {
++    return;
++  }
++  content::NavigationController::LoadURLParams load_params(gurl);
++  load_params.transition_type = ui::PAGE_TRANSITION_TYPED;
++  web_contents_->GetController().LoadURLWithParams(load_params);
++}
++
++void EchoBrowserWindow::LoadFile(const std::string& file_path) {
++  base::FilePath path = base::FilePath::FromUTF8Unsafe(file_path);
++  GURL url = net::FilePathToFileURL(path);
++  LoadURL(url.spec());
++}
++
++void EchoBrowserWindow::Show() {
++  if (!widget_) {
++    return;
++  }
++  if (widget_->GetNativeWindow() && widget_->GetNativeWindow()->GetHost()) {
++    widget_->GetNativeWindow()->GetHost()->Show();
++  }
++  widget_->Show();
++  if (web_contents_) {
++    web_contents_->Focus();
++  }
++}
++
++void EchoBrowserWindow::Hide() {
++  if (widget_) {
++    widget_->Hide();
++  }
++}
++
++void EchoBrowserWindow::Focus() {
++  if (widget_) {
++    widget_->Activate();
++  }
++  if (web_contents_) {
++    web_contents_->Focus();
++  }
++}
++
++void EchoBrowserWindow::Minimize() {
++  if (widget_) {
++    widget_->Minimize();
++  }
++}
++
++void EchoBrowserWindow::Maximize() {
++  if (widget_) {
++    widget_->Maximize();
++  }
++}
++
++void EchoBrowserWindow::Restore() {
++  if (widget_) {
++    widget_->Restore();
++  }
++}
++
++void EchoBrowserWindow::Close() {
++  if (widget_ && !widget_->IsClosed()) {
++    widget_->Close();
++  }
++}
++
++void EchoBrowserWindow::SetTitle(const std::string& title) {
++  if (widget_ && widget_->widget_delegate()) {
++    widget_->widget_delegate()->SetTitle(base::UTF8ToUTF16(title));
++  }
++}
++
++void EchoBrowserWindow::SetBounds(const gfx::Rect& bounds) {
++  if (widget_) {
++    widget_->SetBounds(bounds);
++  }
++}
++
++gfx::Rect EchoBrowserWindow::GetBounds() const {
++  return widget_ ? widget_->GetWindowBoundsInScreen() : gfx::Rect();
++}
++
++void EchoBrowserWindow::SetAlwaysOnTop(bool always_on_top) {
++  if (widget_) {
++    widget_->SetZOrderLevel(always_on_top ? ui::ZOrderLevel::kFloatingWindow
++                                          : ui::ZOrderLevel::kNormal);
++  }
++}
++
++void EchoBrowserWindow::ExecuteJavaScript(
++    const std::string& code,
++    base::OnceCallback<void(base::Value)> callback) {
++  if (!web_contents_ || !web_contents_->GetPrimaryMainFrame()) {
++    if (callback) {
++      std::move(callback).Run(base::Value());
++    }
++    return;
++  }
++  web_contents_->GetPrimaryMainFrame()->ExecuteJavaScript(
++      base::UTF8ToUTF16(code), std::move(callback));
++}
++
++void EchoBrowserWindow::CloseContents(content::WebContents* source) {
++  Close();
++}
++
++void EchoBrowserWindow::DidFinishLoad(
++    content::RenderFrameHost* render_frame_host,
++    const GURL& validated_url) {
++  if (!render_frame_host || !render_frame_host->IsInPrimaryMainFrame()) {
++    return;
++  }
++  if (on_event_) {
++    base::DictValue payload;
++    payload.Set("url", validated_url.spec());
++    on_event_.Run(window_id_, "did-finish-load", std::move(payload));
++  }
++}
++
++void EchoBrowserWindow::TitleWasSet(content::NavigationEntry* entry) {
++  if (!entry) {
++    return;
++  }
++  std::string title = base::UTF16ToUTF8(entry->GetTitleForDisplay());
++  SetTitle(title);
++  if (on_event_) {
++    base::DictValue payload;
++    payload.Set("title", title);
++    on_event_.Run(window_id_, "page-title-updated", std::move(payload));
++  }
++}
++
++void EchoBrowserWindow::OnWidgetClosing(views::Widget* widget) {
++  if (closing_notified_) {
++    return;
++  }
++  closing_notified_ = true;
++  if (on_event_) {
++    on_event_.Run(window_id_, "closed", base::DictValue());
++  }
++  if (on_closed_) {
++    std::move(on_closed_).Run(window_id_);
++  }
++}
++
++void EchoBrowserWindow::OnWidgetBoundsChanged(views::Widget* widget,
++                                              const gfx::Rect& new_bounds) {
++  if (on_event_) {
++    base::DictValue payload;
++    payload.Set("x", new_bounds.x());
++    payload.Set("y", new_bounds.y());
++    payload.Set("width", new_bounds.width());
++    payload.Set("height", new_bounds.height());
++    on_event_.Run(window_id_, "bounds-changed", std::move(payload));
++  }
++}
++
++}  // namespace echo
+diff --git a/echo_shell/browser/echo_browser_window.h b/echo_shell/browser/echo_browser_window.h
+new file mode 100644
+index 0000000000..341ec63904
+--- /dev/null
++++ b/echo_shell/browser/echo_browser_window.h
+@@ -0,0 +1,117 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#ifndef ECHO_SHELL_BROWSER_ECHO_BROWSER_WINDOW_H_
++#define ECHO_SHELL_BROWSER_ECHO_BROWSER_WINDOW_H_
++
++#include <windows.h>
++
++#include <memory>
++#include <optional>
++#include <string>
++
++#include "base/functional/callback.h"
++#include "base/memory/raw_ptr.h"
++#include "base/values.h"
++#include "content/public/browser/web_contents_delegate.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "third_party/skia/include/core/SkColor.h"
++#include "ui/gfx/geometry/rect.h"
++#include "ui/views/widget/widget.h"
++#include "ui/views/widget/widget_observer.h"
++
++namespace content {
++class BrowserContext;
++class WebContents;
++}  // namespace content
++
++namespace views {
++class WebView;
++class WidgetDelegate;
++}  // namespace views
++
++namespace echo {
++
++struct WindowCreateOptions {
++  int width = 1024;
++  int height = 720;
++  std::optional<int> x;
++  std::optional<int> y;
++  std::string title = "Echo App";
++  bool frame = true;
++  bool resizable = true;
++  bool always_on_top = false;
++  bool show = true;
++  SkColor background_color = SkColorSetRGB(0x11, 0x18, 0x27);
++};
++
++// Electron-equivalent BrowserWindow built directly on Chromium //content +
++// views::Widget + views::WebView (zero //chrome browser UI).
++class EchoBrowserWindow : public content::WebContentsDelegate,
++                          public content::WebContentsObserver,
++                          public views::WidgetObserver {
++ public:
++  using EventCallback = base::RepeatingCallback<void(int window_id,
++                                                     const std::string& event,
++                                                     base::DictValue payload)>;
++  using ClosedCallback = base::OnceCallback<void(int window_id)>;
++
++  EchoBrowserWindow(int window_id,
++                    content::BrowserContext* browser_context,
++                    const WindowCreateOptions& options,
++                    EventCallback on_event,
++                    ClosedCallback on_closed);
++  ~EchoBrowserWindow() override;
++
++  EchoBrowserWindow(const EchoBrowserWindow&) = delete;
++  EchoBrowserWindow& operator=(const EchoBrowserWindow&) = delete;
++
++  int id() const { return window_id_; }
++  content::WebContents* web_contents() const { return web_contents_.get(); }
++  views::Widget* widget() const { return widget_.get(); }
++  HWND GetHwnd() const;
++
++  void LoadURL(const std::string& url);
++  void LoadFile(const std::string& file_path);
++  void Show();
++  void Hide();
++  void Focus();
++  void Minimize();
++  void Maximize();
++  void Restore();
++  void Close();
++  void SetTitle(const std::string& title);
++  void SetBounds(const gfx::Rect& bounds);
++  gfx::Rect GetBounds() const;
++  void SetAlwaysOnTop(bool always_on_top);
++  void ExecuteJavaScript(const std::string& code,
++                         base::OnceCallback<void(base::Value)> callback);
++
++  // content::WebContentsDelegate:
++  void CloseContents(content::WebContents* source) override;
++
++  // content::WebContentsObserver:
++  void DidFinishLoad(content::RenderFrameHost* render_frame_host,
++                     const GURL& validated_url) override;
++  void TitleWasSet(content::NavigationEntry* entry) override;
++
++  // views::WidgetObserver:
++  void OnWidgetClosing(views::Widget* widget) override;
++  void OnWidgetBoundsChanged(views::Widget* widget,
++                             const gfx::Rect& new_bounds) override;
++
++ private:
++  int window_id_;
++  EventCallback on_event_;
++  ClosedCallback on_closed_;
++
++  std::unique_ptr<content::WebContents> web_contents_;
++  std::unique_ptr<views::WidgetDelegate> widget_delegate_;
++  std::unique_ptr<views::Widget> widget_;
++  raw_ptr<views::WebView> web_view_ = nullptr;
++  bool closing_notified_ = false;
++};
++
++}  // namespace echo
++
++#endif  // ECHO_SHELL_BROWSER_ECHO_BROWSER_WINDOW_H_
+diff --git a/echo_shell/browser/echo_content_browser_client.cc b/echo_shell/browser/echo_content_browser_client.cc
+new file mode 100644
+index 0000000000..a6e5b93554
+--- /dev/null
++++ b/echo_shell/browser/echo_content_browser_client.cc
+@@ -0,0 +1,146 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#include "echo_shell/browser/echo_content_browser_client.h"
++
++#include <utility>
++
++#include "base/containers/fixed_flat_set.h"
++#include "base/files/file_path.h"
++#include "components/version_info/version_info.h"
++#include "content/public/browser/browser_context.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/common/url_constants.h"
++#include "echo_shell/browser/echo_browser_context.h"
++#include "echo_shell/browser/echo_browser_main_parts.h"
++#include "echo_shell/browser/echo_shell_manager.h"
++#include "echo_shell/browser/echo_url_loader_factory.h"
++#include "echo_shell/common/echo_ipc.mojom.h"
++#include "echo_shell/common/echo_switches.h"
++#include "mojo/public/cpp/bindings/binder_map.h"
++#include "services/network/public/mojom/network_context.mojom.h"
++#include "url/gurl.h"
++#include "url/origin.h"
++
++namespace echo {
++
++namespace {
++
++bool IsTrustedBridgeOrigin(const GURL& url) {
++  if (!url.is_valid()) {
++    return false;
++  }
++  if (url.SchemeIs(switches::kAppScheme) ||
++      url.SchemeIs(switches::kEchoScheme) || url.SchemeIsFile()) {
++    return true;
++  }
++  if (url.SchemeIsHTTPOrHTTPS() &&
++      (url.host() == "localhost" || url.host() == "127.0.0.1")) {
++    return true;
++  }
++  return false;
++}
++
++void BindEchoFrameHost(
++    content::RenderFrameHost* rfh,
++    mojo::PendingReceiver<mojom::EchoFrameHost> receiver) {
++  if (!rfh || !IsTrustedBridgeOrigin(rfh->GetLastCommittedURL())) {
++    return;
++  }
++  if (EchoShellManager* manager = EchoShellManager::Get()) {
++    manager->BindFrameHost(rfh, std::move(receiver));
++  }
++}
++
++}  // namespace
++
++EchoContentBrowserClient::EchoContentBrowserClient() = default;
++EchoContentBrowserClient::~EchoContentBrowserClient() = default;
++
++std::unique_ptr<content::BrowserMainParts>
++EchoContentBrowserClient::CreateBrowserMainParts(bool is_integration_test) {
++  auto parts = std::make_unique<EchoBrowserMainParts>();
++  browser_main_parts_ = parts.get();
++  return parts;
++}
++
++bool EchoContentBrowserClient::IsHandledURL(const GURL& url) {
++  if (!url.is_valid()) {
++    return false;
++  }
++  constexpr auto kSchemes = base::MakeFixedFlatSet<std::string_view>({
++      url::kHttpScheme,
++      url::kHttpsScheme,
++      url::kWsScheme,
++      url::kWssScheme,
++      url::kBlobScheme,
++      url::kFileSystemScheme,
++      url::kDataScheme,
++      url::kFileScheme,
++      content::kChromeDevToolsScheme,
++      switches::kAppScheme,
++      switches::kEchoScheme,
++  });
++  return kSchemes.contains(url.scheme());
++}
++
++std::string EchoContentBrowserClient::GetUserAgent() {
++  return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
++         "(KHTML, like Gecko) Chrome/" +
++         std::string(version_info::GetVersionNumber()) +
++         " EchoShell/0.1.0 Safari/537.36";
++}
++
++void EchoContentBrowserClient::ConfigureNetworkContextParams(
++    content::BrowserContext* context,
++    bool in_memory,
++    const base::FilePath& relative_partition_path,
++    network::mojom::NetworkContextParams* network_context_params,
++    cert_verifier::mojom::CertVerifierCreationParams*
++        cert_verifier_creation_params) {
++  network_context_params->user_agent = GetUserAgent();
++  network_context_params->accept_language = "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7";
++  network_context_params->enable_zstd = true;
++}
++
++std::vector<base::FilePath>
++EchoContentBrowserClient::GetNetworkContextsParentDirectory() {
++  if (browser_main_parts_ && browser_main_parts_->browser_context()) {
++    return {browser_main_parts_->browser_context()->GetPath()};
++  }
++  return {};
++}
++
++mojo::PendingRemote<network::mojom::URLLoaderFactory>
++EchoContentBrowserClient::CreateNonNetworkNavigationURLLoaderFactory(
++    const std::string& scheme,
++    content::FrameTreeNodeId frame_tree_node_id) {
++  if (scheme == switches::kAppScheme || scheme == switches::kEchoScheme) {
++    if (EchoShellManager* manager = EchoShellManager::Get()) {
++      return EchoAppURLLoaderFactory::Create(manager->app_root());
++    }
++  }
++  return {};
++}
++
++void EchoContentBrowserClient::RegisterNonNetworkSubresourceURLLoaderFactories(
++    int render_process_id,
++    int render_frame_id,
++    const std::optional<url::Origin>& request_initiator_origin,
++    NonNetworkURLLoaderFactoryMap* factories) {
++  if (EchoShellManager* manager = EchoShellManager::Get();
++      manager && !manager->app_root().empty()) {
++    factories->emplace(switches::kAppScheme,
++                       EchoAppURLLoaderFactory::Create(manager->app_root()));
++    factories->emplace(switches::kEchoScheme,
++                       EchoAppURLLoaderFactory::Create(manager->app_root()));
++  }
++}
++
++void EchoContentBrowserClient::RegisterBrowserInterfaceBindersForFrame(
++    content::RenderFrameHost* render_frame_host,
++    mojo::BinderMapWithContext<content::RenderFrameHost*>* map) {
++  map->Add<mojom::EchoFrameHost>(&BindEchoFrameHost);
++}
++
++}  // namespace echo
+diff --git a/echo_shell/browser/echo_content_browser_client.h b/echo_shell/browser/echo_content_browser_client.h
+new file mode 100644
+index 0000000000..b6e16bba92
+--- /dev/null
++++ b/echo_shell/browser/echo_content_browser_client.h
+@@ -0,0 +1,62 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#ifndef ECHO_SHELL_BROWSER_ECHO_CONTENT_BROWSER_CLIENT_H_
++#define ECHO_SHELL_BROWSER_ECHO_CONTENT_BROWSER_CLIENT_H_
++
++#include <memory>
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "base/memory/raw_ptr.h"
++#include "content/public/browser/content_browser_client.h"
++
++namespace echo {
++
++class EchoBrowserMainParts;
++
++class EchoContentBrowserClient : public content::ContentBrowserClient {
++ public:
++  EchoContentBrowserClient();
++  ~EchoContentBrowserClient() override;
++
++  EchoContentBrowserClient(const EchoContentBrowserClient&) = delete;
++  EchoContentBrowserClient& operator=(const EchoContentBrowserClient&) = delete;
++
++  // content::ContentBrowserClient:
++  std::unique_ptr<content::BrowserMainParts> CreateBrowserMainParts(
++      bool is_integration_test) override;
++  bool IsHandledURL(const GURL& url) override;
++  std::string GetUserAgent() override;
++  void ConfigureNetworkContextParams(
++      content::BrowserContext* context,
++      bool in_memory,
++      const base::FilePath& relative_partition_path,
++      network::mojom::NetworkContextParams* network_context_params,
++      cert_verifier::mojom::CertVerifierCreationParams*
++          cert_verifier_creation_params) override;
++  std::vector<base::FilePath> GetNetworkContextsParentDirectory() override;
++
++  mojo::PendingRemote<network::mojom::URLLoaderFactory>
++  CreateNonNetworkNavigationURLLoaderFactory(
++      const std::string& scheme,
++      content::FrameTreeNodeId frame_tree_node_id) override;
++  void RegisterNonNetworkSubresourceURLLoaderFactories(
++      int render_process_id,
++      int render_frame_id,
++      const std::optional<url::Origin>& request_initiator_origin,
++      NonNetworkURLLoaderFactoryMap* factories) override;
++
++  void RegisterBrowserInterfaceBindersForFrame(
++      content::RenderFrameHost* render_frame_host,
++      mojo::BinderMapWithContext<content::RenderFrameHost*>* map) override;
++
++ private:
++  raw_ptr<EchoBrowserMainParts, DanglingUntriaged> browser_main_parts_ =
++      nullptr;
++};
++
++}  // namespace echo
++
++#endif  // ECHO_SHELL_BROWSER_ECHO_CONTENT_BROWSER_CLIENT_H_
+diff --git a/echo_shell/browser/echo_ipc_server.cc b/echo_shell/browser/echo_ipc_server.cc
+new file mode 100644
+index 0000000000..da842c2959
+--- /dev/null
++++ b/echo_shell/browser/echo_ipc_server.cc
+@@ -0,0 +1,285 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#include "echo_shell/browser/echo_ipc_server.h"
++
++#include <windows.h>
++
++#include <thread>
++#include <utility>
++#include <vector>
++
++#include "base/containers/span.h"
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/logging.h"
++#include "base/strings/utf_string_conversions.h"
++
++namespace echo {
++
++struct EchoIpcServer::ClientConn {
++  HANDLE pipe = INVALID_HANDLE_VALUE;
++  base::Lock write_lock;
++  std::atomic<bool> closed{false};
++
++  ~ClientConn() { Close(); }
++
++  void Close() {
++    bool expected = false;
++    if (closed.compare_exchange_strong(expected, true)) {
++      if (pipe != INVALID_HANDLE_VALUE) {
++        CancelIoEx(pipe, nullptr);
++        DisconnectNamedPipe(pipe);
++        CloseHandle(pipe);
++        pipe = INVALID_HANDLE_VALUE;
++      }
++    }
++  }
++};
++
++EchoIpcServer::EchoIpcServer(
++    std::string pipe_name,
++    scoped_refptr<base::SingleThreadTaskRunner> ui_task_runner,
++    OnMessageCallback on_message,
++    OnDisconnectCallback on_disconnect)
++    : pipe_name_(std::move(pipe_name)),
++      ui_task_runner_(std::move(ui_task_runner)),
++      on_message_(std::move(on_message)),
++      on_disconnect_(std::move(on_disconnect)) {}
++
++EchoIpcServer::~EchoIpcServer() {
++  Stop();
++}
++
++void EchoIpcServer::Start() {
++  if (accept_thread_) {
++    return;
++  }
++  stop_requested_.store(false);
++  accept_thread_ = std::make_unique<base::Thread>("EchoShellIpcAccept");
++  base::Thread::Options opts;
++  if (accept_thread_->StartWithOptions(std::move(opts))) {
++    accept_thread_->task_runner()->PostTask(
++        FROM_HERE,
++        base::BindOnce(&EchoIpcServer::AcceptLoop, base::Unretained(this)));
++  }
++}
++
++void EchoIpcServer::Stop() {
++  stop_requested_.store(true);
++
++  // Wake up ConnectNamedPipe by briefly connecting a dummy client.
++  std::wstring wide_pipe = base::UTF8ToWide(pipe_name_);
++  HANDLE wake = CreateFileW(wide_pipe.c_str(), GENERIC_READ | GENERIC_WRITE, 0,
++                            nullptr, OPEN_EXISTING, 0, nullptr);
++  if (wake != INVALID_HANDLE_VALUE) {
++    CloseHandle(wake);
++  }
++
++  {
++    base::AutoLock lock(clients_lock_);
++    for (auto& [id, conn] : clients_) {
++      conn->Close();
++    }
++    clients_.clear();
++  }
++
++  if (accept_thread_) {
++    accept_thread_->Stop();
++    accept_thread_.reset();
++  }
++}
++
++void EchoIpcServer::SendToClient(ClientId client_id,
++                                 const base::DictValue& message) {
++  auto json = base::WriteJson(message);
++  if (!json.has_value()) {
++    return;
++  }
++  json->push_back('\n');
++
++  std::shared_ptr<ClientConn> conn;
++  {
++    base::AutoLock lock(clients_lock_);
++    auto it = clients_.find(client_id);
++    if (it != clients_.end()) {
++      conn = it->second;
++    }
++  }
++  if (conn) {
++    WriteLine(conn, *json);
++  }
++}
++
++void EchoIpcServer::Broadcast(const base::DictValue& message) {
++  auto json = base::WriteJson(message);
++  if (!json.has_value()) {
++    return;
++  }
++  json->push_back('\n');
++
++  std::vector<std::shared_ptr<ClientConn>> snapshot;
++  {
++    base::AutoLock lock(clients_lock_);
++    snapshot.reserve(clients_.size());
++    for (const auto& [id, conn] : clients_) {
++      snapshot.push_back(conn);
++    }
++  }
++  for (const auto& conn : snapshot) {
++    WriteLine(conn, *json);
++  }
++}
++
++void EchoIpcServer::AcceptLoop() {
++  std::wstring wide_pipe = base::UTF8ToWide(pipe_name_);
++  while (!stop_requested_.load()) {
++    HANDLE pipe = CreateNamedPipeW(
++        wide_pipe.c_str(),
++        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
++        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
++        PIPE_UNLIMITED_INSTANCES,
++        1024 * 1024,
++        1024 * 1024,
++        0,
++        nullptr);
++    if (pipe == INVALID_HANDLE_VALUE) {
++      Sleep(100);
++      continue;
++    }
++
++    OVERLAPPED ov = {};
++    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
++    BOOL connected = ConnectNamedPipe(pipe, &ov);
++    if (!connected) {
++      DWORD err = GetLastError();
++      if (err == ERROR_IO_PENDING) {
++        while (!stop_requested_.load()) {
++          DWORD wait = WaitForSingleObject(ov.hEvent, 200);
++          if (wait == WAIT_OBJECT_0) {
++            DWORD dummy = 0;
++            connected = GetOverlappedResult(pipe, &ov, &dummy, FALSE);
++            break;
++          }
++        }
++      } else if (err == ERROR_PIPE_CONNECTED) {
++        connected = TRUE;
++      }
++    }
++    CloseHandle(ov.hEvent);
++
++    if (!connected || stop_requested_.load()) {
++      CloseHandle(pipe);
++      continue;
++    }
++
++    auto conn = std::make_shared<ClientConn>();
++    conn->pipe = pipe;
++    ClientId id = next_client_id_.fetch_add(1);
++    {
++      base::AutoLock lock(clients_lock_);
++      clients_[id] = conn;
++    }
++
++    std::thread([this, id, conn]() { ReadLoop(id, conn); }).detach();
++  }
++}
++
++void EchoIpcServer::ReadLoop(ClientId client_id,
++                             std::shared_ptr<ClientConn> conn) {
++  std::string buffer;
++  std::vector<char> chunk(16384);
++
++  while (!stop_requested_.load() && !conn->closed.load()) {
++    OVERLAPPED ov = {};
++    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
++    DWORD bytes_read = 0;
++    BOOL ok = ReadFile(conn->pipe, chunk.data(),
++                       static_cast<DWORD>(chunk.size()), &bytes_read, &ov);
++    if (!ok) {
++      DWORD err = GetLastError();
++      if (err == ERROR_IO_PENDING) {
++        DWORD wait = WaitForSingleObject(ov.hEvent, INFINITE);
++        if (wait == WAIT_OBJECT_0) {
++          ok = GetOverlappedResult(conn->pipe, &ov, &bytes_read, FALSE);
++        } else {
++          ok = FALSE;
++        }
++      }
++    }
++    CloseHandle(ov.hEvent);
++
++    if (!ok || bytes_read == 0) {
++      break;
++    }
++
++    buffer.append(chunk.data(), bytes_read);
++    size_t pos = 0;
++    while ((pos = buffer.find('\n')) != std::string::npos) {
++      std::string line = buffer.substr(0, pos);
++      buffer.erase(0, pos + 1);
++      if (!line.empty() && line.back() == '\r') {
++        line.pop_back();
++      }
++      if (line.empty()) {
++        continue;
++      }
++      auto parsed = base::JSONReader::ReadDict(
++          line, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++      if (parsed.has_value() && ui_task_runner_) {
++        ui_task_runner_->PostTask(
++            FROM_HERE,
++            base::BindOnce(on_message_, client_id, std::move(*parsed)));
++      }
++    }
++  }
++
++  conn->Close();
++  {
++    base::AutoLock lock(clients_lock_);
++    clients_.erase(client_id);
++  }
++  if (!stop_requested_.load() && ui_task_runner_ && on_disconnect_) {
++    ui_task_runner_->PostTask(FROM_HERE,
++                              base::BindOnce(on_disconnect_, client_id));
++  }
++}
++
++bool EchoIpcServer::WriteLine(const std::shared_ptr<ClientConn>& conn,
++                              const std::string& line) {
++  if (!conn || conn->closed.load()) {
++    return false;
++  }
++  base::AutoLock lock(conn->write_lock);
++  if (conn->closed.load() || conn->pipe == INVALID_HANDLE_VALUE) {
++    return false;
++  }
++
++  base::span<const uint8_t> remaining = base::as_byte_span(line);
++  while (!remaining.empty()) {
++    OVERLAPPED ov = {};
++    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
++    DWORD written = 0;
++    BOOL ok = WriteFile(conn->pipe, remaining.data(),
++                        static_cast<DWORD>(remaining.size()), &written, &ov);
++    if (!ok) {
++      DWORD err = GetLastError();
++      if (err == ERROR_IO_PENDING) {
++        if (WaitForSingleObject(ov.hEvent, 5000) == WAIT_OBJECT_0) {
++          ok = GetOverlappedResult(conn->pipe, &ov, &written, FALSE);
++        } else {
++          CancelIoEx(conn->pipe, &ov);
++          ok = FALSE;
++        }
++      }
++    }
++    CloseHandle(ov.hEvent);
++    if (!ok || written == 0) {
++      return false;
++    }
++    remaining = remaining.subspan(written);
++  }
++  return true;
++}
++
++}  // namespace echo
+diff --git a/echo_shell/browser/echo_ipc_server.h b/echo_shell/browser/echo_ipc_server.h
+new file mode 100644
+index 0000000000..dc7e9585df
+--- /dev/null
++++ b/echo_shell/browser/echo_ipc_server.h
+@@ -0,0 +1,72 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#ifndef ECHO_SHELL_BROWSER_ECHO_IPC_SERVER_H_
++#define ECHO_SHELL_BROWSER_ECHO_IPC_SERVER_H_
++
++#include <atomic>
++#include <cstdint>
++#include <memory>
++#include <string>
++
++#include "base/containers/flat_map.h"
++#include "base/functional/callback.h"
++#include "base/memory/scoped_refptr.h"
++#include "base/synchronization/lock.h"
++#include "base/task/single_thread_task_runner.h"
++#include "base/threading/thread.h"
++#include "base/values.h"
++
++namespace echo {
++
++// Windows Named Pipe newline-delimited JSON RPC server for Main Process <->
++// EchoShell communication.
++class EchoIpcServer {
++ public:
++  using ClientId = uint64_t;
++  using OnMessageCallback =
++      base::RepeatingCallback<void(ClientId, base::DictValue)>;
++  using OnDisconnectCallback = base::RepeatingCallback<void(ClientId)>;
++
++  EchoIpcServer(
++      std::string pipe_name,
++      scoped_refptr<base::SingleThreadTaskRunner> ui_task_runner,
++      OnMessageCallback on_message,
++      OnDisconnectCallback on_disconnect);
++  ~EchoIpcServer();
++
++  EchoIpcServer(const EchoIpcServer&) = delete;
++  EchoIpcServer& operator=(const EchoIpcServer&) = delete;
++
++  void Start();
++  void Stop();
++
++  void SendToClient(ClientId client_id, const base::DictValue& message);
++  void Broadcast(const base::DictValue& message);
++
++  const std::string& pipe_name() const { return pipe_name_; }
++
++ private:
++  struct ClientConn;
++
++  void AcceptLoop();
++  void ReadLoop(ClientId client_id, std::shared_ptr<ClientConn> conn);
++  bool WriteLine(const std::shared_ptr<ClientConn>& conn,
++                 const std::string& line);
++
++  std::string pipe_name_;
++  scoped_refptr<base::SingleThreadTaskRunner> ui_task_runner_;
++  OnMessageCallback on_message_;
++  OnDisconnectCallback on_disconnect_;
++
++  std::atomic<bool> stop_requested_{false};
++  std::atomic<uint64_t> next_client_id_{1};
++  std::unique_ptr<base::Thread> accept_thread_;
++
++  base::Lock clients_lock_;
++  base::flat_map<ClientId, std::shared_ptr<ClientConn>> clients_;
++};
++
++}  // namespace echo
++
++#endif  // ECHO_SHELL_BROWSER_ECHO_IPC_SERVER_H_
+diff --git a/echo_shell/browser/echo_shell_manager.cc b/echo_shell/browser/echo_shell_manager.cc
+new file mode 100644
+index 0000000000..d22fcc8c12
+--- /dev/null
++++ b/echo_shell/browser/echo_shell_manager.cc
+@@ -0,0 +1,684 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#include "echo_shell/browser/echo_shell_manager.h"
++
++#include <utility>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "base/json/json_writer.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/utf_string_conversions.h"
++#include "components/version_info/version_info.h"
++#include "content/public/browser/browser_context.h"
++#include "content/public/browser/browser_thread.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/web_contents.h"
++#include "echo_shell/browser/echo_browser_window.h"
++#include "echo_shell/browser/echo_tray_and_dialog_win.h"
++#include "mojo/public/cpp/bindings/self_owned_receiver.h"
++#include "ui/gfx/geometry/rect.h"
++
++namespace echo {
++
++namespace {
++
++EchoShellManager* g_instance = nullptr;
++
++SkColor ParseHexColor(const std::string& hex, SkColor fallback) {
++  if (hex.size() == 7 && hex[0] == '#') {
++    uint32_t rgb = 0;
++    if (base::HexStringToUInt(hex.substr(1), &rgb)) {
++      return SkColorSetRGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
++    }
++  }
++  return fallback;
++}
++
++class EchoFrameHostImpl : public mojom::EchoFrameHost {
++ public:
++  EchoFrameHostImpl(base::WeakPtr<EchoShellManager> manager, int window_id)
++      : manager_(std::move(manager)), window_id_(window_id) {}
++  ~EchoFrameHostImpl() override = default;
++
++  void RegisterClient(
++      mojo::PendingRemote<mojom::EchoFrameClient> client) override {
++    if (manager_) {
++      manager_->OnRendererRegisterClient(window_id_, std::move(client));
++    }
++  }
++
++  void Invoke(const std::string& channel,
++              const std::string& args_json,
++              InvokeCallback callback) override {
++    if (!manager_) {
++      std::move(callback).Run(false, "", "EchoShellManager destroyed");
++      return;
++    }
++    manager_->OnRendererInvoke(window_id_, channel, args_json,
++                               std::move(callback));
++  }
++
++  void Send(const std::string& channel, const std::string& args_json) override {
++    if (manager_) {
++      manager_->OnRendererSend(window_id_, channel, args_json);
++    }
++  }
++
++ private:
++  base::WeakPtr<EchoShellManager> manager_;
++  int window_id_;
++};
++
++}  // namespace
++
++// static
++EchoShellManager* EchoShellManager::Get() {
++  return g_instance;
++}
++
++EchoShellManager::EchoShellManager(content::BrowserContext* browser_context,
++                                   base::OnceClosure quit_closure)
++    : browser_context_(browser_context),
++      quit_closure_(std::move(quit_closure)) {
++  g_instance = this;
++}
++
++EchoShellManager::~EchoShellManager() {
++  Shutdown();
++  if (g_instance == this) {
++    g_instance = nullptr;
++  }
++}
++
++void EchoShellManager::Start(const std::string& pipe_name) {
++  ipc_server_ = std::make_unique<EchoIpcServer>(
++      pipe_name, content::GetUIThreadTaskRunner({}),
++      base::BindRepeating(&EchoShellManager::OnIpcMessage,
++                          weak_factory_.GetWeakPtr()),
++      base::BindRepeating(&EchoShellManager::OnIpcDisconnect,
++                          weak_factory_.GetWeakPtr()));
++  ipc_server_->Start();
++}
++
++void EchoShellManager::Shutdown() {
++  for (auto& [id, cb] : pending_invokes_) {
++    std::move(cb).Run(false, "", "EchoShell shutting down");
++  }
++  pending_invokes_.clear();
++  frame_clients_.clear();
++  trays_.clear();
++  windows_.clear();
++  if (ipc_server_) {
++    ipc_server_->Stop();
++    ipc_server_.reset();
++  }
++}
++
++void EchoShellManager::SetAppRoot(const base::FilePath& app_root) {
++  app_root_ = app_root;
++}
++
++int EchoShellManager::CreateBrowserWindow(const base::DictValue& options) {
++  WindowCreateOptions opts;
++  if (std::optional<int> w = options.FindInt("width")) {
++    opts.width = *w;
++  }
++  if (std::optional<int> h = options.FindInt("height")) {
++    opts.height = *h;
++  }
++  opts.x = options.FindInt("x");
++  opts.y = options.FindInt("y");
++  if (const std::string* title = options.FindString("title")) {
++    opts.title = *title;
++  }
++  if (std::optional<bool> frame = options.FindBool("frame")) {
++    opts.frame = *frame;
++  }
++  if (std::optional<bool> resizable = options.FindBool("resizable")) {
++    opts.resizable = *resizable;
++  }
++  if (std::optional<bool> top = options.FindBool("alwaysOnTop")) {
++    opts.always_on_top = *top;
++  }
++  if (std::optional<bool> show = options.FindBool("show")) {
++    opts.show = *show;
++  }
++  if (const std::string* bg = options.FindString("backgroundColor")) {
++    opts.background_color = ParseHexColor(*bg, opts.background_color);
++  }
++
++  int id = next_window_id_++;
++  auto win = std::make_unique<EchoBrowserWindow>(
++      id, browser_context_, opts,
++      base::BindRepeating(&EchoShellManager::OnWindowEvent,
++                          weak_factory_.GetWeakPtr()),
++      base::BindOnce(&EchoShellManager::OnWindowClosed,
++                     weak_factory_.GetWeakPtr()));
++
++  if (const std::string* url = options.FindString("url")) {
++    if (!url->empty()) {
++      win->LoadURL(*url);
++    }
++  } else if (const std::string* file = options.FindString("file")) {
++    if (!file->empty()) {
++      win->LoadFile(*file);
++    }
++  }
++
++  windows_[id] = std::move(win);
++  return id;
++}
++
++void EchoShellManager::BindFrameHost(
++    content::RenderFrameHost* rfh,
++    mojo::PendingReceiver<mojom::EchoFrameHost> receiver) {
++  int window_id = FindWindowIdForRenderFrameHost(rfh);
++  mojo::MakeSelfOwnedReceiver(
++      std::make_unique<EchoFrameHostImpl>(weak_factory_.GetWeakPtr(),
++                                          window_id),
++      std::move(receiver));
++}
++
++void EchoShellManager::OnRendererRegisterClient(
++    int window_id,
++    mojo::PendingRemote<mojom::EchoFrameClient> client) {
++  mojo::Remote<mojom::EchoFrameClient> remote(std::move(client));
++  frame_clients_[window_id] = std::move(remote);
++}
++
++void EchoShellManager::OnRendererInvoke(
++    int window_id,
++    const std::string& channel,
++    const std::string& args_json,
++    mojom::EchoFrameHost::InvokeCallback callback) {
++  // Built-in native fast-path channels (work even in standalone mode).
++  if (channel == "echo:version") {
++    base::DictValue info;
++    info.Set("echoShell", "0.1.0");
++    info.Set("chromium", std::string(version_info::GetVersionNumber()));
++    std::string out = base::WriteJson(info).value_or("{}");
++    std::move(callback).Run(true, out, "");
++    return;
++  }
++  if (channel == "echo:window:minimize") {
++    if (auto* w = LookupWindow(window_id)) {
++      w->Minimize();
++    }
++    std::move(callback).Run(true, "true", "");
++    return;
++  }
++  if (channel == "echo:window:maximize") {
++    if (auto* w = LookupWindow(window_id)) {
++      w->Maximize();
++    }
++    std::move(callback).Run(true, "true", "");
++    return;
++  }
++  if (channel == "echo:window:restore") {
++    if (auto* w = LookupWindow(window_id)) {
++      w->Restore();
++    }
++    std::move(callback).Run(true, "true", "");
++    return;
++  }
++  if (channel == "echo:window:close") {
++    if (auto* w = LookupWindow(window_id)) {
++      w->Close();
++    }
++    std::move(callback).Run(true, "true", "");
++    return;
++  }
++
++  uint64_t invoke_id = next_invoke_id_++;
++  pending_invokes_[invoke_id] = std::move(callback);
++
++  base::DictValue evt;
++  evt.Set("event", "ipc.invoke");
++  evt.Set("invokeId", base::NumberToString(invoke_id));
++  evt.Set("windowId", window_id);
++  evt.Set("channel", channel);
++  evt.Set("argsJson", args_json);
++  if (ipc_server_) {
++    ipc_server_->Broadcast(evt);
++  }
++}
++
++void EchoShellManager::OnRendererSend(int window_id,
++                                      const std::string& channel,
++                                      const std::string& args_json) {
++  base::DictValue evt;
++  evt.Set("event", "ipc.send");
++  evt.Set("windowId", window_id);
++  evt.Set("channel", channel);
++  evt.Set("argsJson", args_json);
++  if (ipc_server_) {
++    ipc_server_->Broadcast(evt);
++  }
++}
++
++int EchoShellManager::FindWindowIdForRenderFrameHost(
++    content::RenderFrameHost* rfh) const {
++  if (!rfh) {
++    return 0;
++  }
++  content::WebContents* wc = content::WebContents::FromRenderFrameHost(rfh);
++  for (const auto& [id, win] : windows_) {
++    if (win && win->web_contents() == wc) {
++      return id;
++    }
++  }
++  return 0;
++}
++
++void EchoShellManager::OnIpcMessage(EchoIpcServer::ClientId client_id,
++                                    base::DictValue message) {
++  int req_id = message.FindInt("reqId").value_or(0);
++  const std::string* method_ptr = message.FindString("method");
++  if (!method_ptr) {
++    SendError(client_id, req_id, "Missing method");
++    return;
++  }
++  const std::string& method = *method_ptr;
++  const base::DictValue* params = message.FindDict("params");
++  base::DictValue empty_params;
++  if (!params) {
++    params = &empty_params;
++  }
++
++  if (method == "app.getVersion") {
++    base::DictValue info;
++    info.Set("name", "echo_shell");
++    info.Set("echoShell", "0.1.0");
++    info.Set("chromium", std::string(version_info::GetVersionNumber()));
++    info.Set("userData", base::WideToUTF8(browser_context_->GetPath().value()));
++    SendReply(client_id, req_id, base::Value(std::move(info)));
++    return;
++  }
++
++  if (method == "app.setQuitOnAllWindowsClosed") {
++    quit_on_all_windows_closed_ = params->FindBool("value").value_or(true);
++    SendReply(client_id, req_id, base::Value(true));
++    return;
++  }
++
++  if (method == "app.quit") {
++    SendReply(client_id, req_id, base::Value(true));
++    QuitApp();
++    return;
++  }
++
++  if (method == "protocol.setAppRoot") {
++    const std::string* root = params->FindString("path");
++    if (!root || root->empty()) {
++      SendError(client_id, req_id, "protocol.setAppRoot requires path");
++      return;
++    }
++    SetAppRoot(base::FilePath::FromUTF8Unsafe(*root));
++    SendReply(client_id, req_id, base::Value(true));
++    return;
++  }
++
++  if (method == "window.create") {
++    int win_id = CreateBrowserWindow(*params);
++    base::DictValue res;
++    res.Set("id", win_id);
++    SendReply(client_id, req_id, base::Value(std::move(res)));
++    return;
++  }
++
++  if (method == "window.loadURL") {
++    int win_id = params->FindInt("windowId").value_or(0);
++    const std::string* url = params->FindString("url");
++    EchoBrowserWindow* win = LookupWindow(win_id);
++    if (!win || !url) {
++      SendError(client_id, req_id, "Invalid windowId or url");
++      return;
++    }
++    win->LoadURL(*url);
++    SendReply(client_id, req_id, base::Value(true));
++    return;
++  }
++
++  if (method == "window.loadFile") {
++    int win_id = params->FindInt("windowId").value_or(0);
++    const std::string* file = params->FindString("path");
++    EchoBrowserWindow* win = LookupWindow(win_id);
++    if (!win || !file) {
++      SendError(client_id, req_id, "Invalid windowId or path");
++      return;
++    }
++    win->LoadFile(*file);
++    SendReply(client_id, req_id, base::Value(true));
++    return;
++  }
++
++  if (method == "window.setTitle") {
++    int win_id = params->FindInt("windowId").value_or(0);
++    const std::string* title = params->FindString("title");
++    EchoBrowserWindow* win = LookupWindow(win_id);
++    if (!win || !title) {
++      SendError(client_id, req_id, "Invalid windowId or title");
++      return;
++    }
++    win->SetTitle(*title);
++    SendReply(client_id, req_id, base::Value(true));
++    return;
++  }
++
++  if (method == "window.setBounds") {
++    int win_id = params->FindInt("windowId").value_or(0);
++    EchoBrowserWindow* win = LookupWindow(win_id);
++    if (!win) {
++      SendError(client_id, req_id, "Invalid windowId");
++      return;
++    }
++    gfx::Rect cur = win->GetBounds();
++    int x = params->FindInt("x").value_or(cur.x());
++    int y = params->FindInt("y").value_or(cur.y());
++    int w = params->FindInt("width").value_or(cur.width());
++    int h = params->FindInt("height").value_or(cur.height());
++    win->SetBounds(gfx::Rect(x, y, w, h));
++    SendReply(client_id, req_id, base::Value(true));
++    return;
++  }
++
++  if (method == "window.getBounds") {
++    int win_id = params->FindInt("windowId").value_or(0);
++    EchoBrowserWindow* win = LookupWindow(win_id);
++    if (!win) {
++      SendError(client_id, req_id, "Invalid windowId");
++      return;
++    }
++    gfx::Rect b = win->GetBounds();
++    base::DictValue res;
++    res.Set("x", b.x());
++    res.Set("y", b.y());
++    res.Set("width", b.width());
++    res.Set("height", b.height());
++    SendReply(client_id, req_id, base::Value(std::move(res)));
++    return;
++  }
++
++  if (method == "window.show" || method == "window.hide" ||
++      method == "window.focus" || method == "window.minimize" ||
++      method == "window.maximize" || method == "window.restore" ||
++      method == "window.close") {
++    int win_id = params->FindInt("windowId").value_or(0);
++    EchoBrowserWindow* win = LookupWindow(win_id);
++    if (!win) {
++      SendError(client_id, req_id, "Invalid windowId");
++      return;
++    }
++    if (method == "window.show") win->Show();
++    else if (method == "window.hide") win->Hide();
++    else if (method == "window.focus") win->Focus();
++    else if (method == "window.minimize") win->Minimize();
++    else if (method == "window.maximize") win->Maximize();
++    else if (method == "window.restore") win->Restore();
++    else if (method == "window.close") win->Close();
++    SendReply(client_id, req_id, base::Value(true));
++    return;
++  }
++
++  if (method == "window.setAlwaysOnTop") {
++    int win_id = params->FindInt("windowId").value_or(0);
++    EchoBrowserWindow* win = LookupWindow(win_id);
++    if (!win) {
++      SendError(client_id, req_id, "Invalid windowId");
++      return;
++    }
++    win->SetAlwaysOnTop(params->FindBool("flag").value_or(false));
++    SendReply(client_id, req_id, base::Value(true));
++    return;
++  }
++
++  if (method == "window.executeJavaScript") {
++    int win_id = params->FindInt("windowId").value_or(0);
++    const std::string* code = params->FindString("code");
++    EchoBrowserWindow* win = LookupWindow(win_id);
++    if (!win || !code) {
++      SendError(client_id, req_id, "Invalid windowId or code");
++      return;
++    }
++    win->ExecuteJavaScript(
++        *code,
++        base::BindOnce(
++            [](base::WeakPtr<EchoShellManager> self,
++               EchoIpcServer::ClientId cid, int rid, base::Value value) {
++              if (self) {
++                self->SendReply(cid, rid, std::move(value));
++              }
++            },
++            weak_factory_.GetWeakPtr(), client_id, req_id));
++    return;
++  }
++
++  if (method == "window.send") {
++    int win_id = params->FindInt("windowId").value_or(0);
++    const std::string* channel = params->FindString("channel");
++    const std::string* args_json = params->FindString("argsJson");
++    if (!channel) {
++      SendError(client_id, req_id, "Missing channel");
++      return;
++    }
++    auto it = frame_clients_.find(win_id);
++    if (it != frame_clients_.end() && it->second.is_bound()) {
++      it->second->OnMessage(*channel, args_json ? *args_json : "[]");
++      SendReply(client_id, req_id, base::Value(true));
++    } else {
++      SendReply(client_id, req_id, base::Value(false));
++    }
++    return;
++  }
++
++  if (method == "ipc.reply") {
++    const std::string* invoke_id_str = params->FindString("invokeId");
++    uint64_t invoke_id = 0;
++    if (!invoke_id_str || !base::StringToUint64(*invoke_id_str, &invoke_id)) {
++      SendError(client_id, req_id, "Invalid invokeId");
++      return;
++    }
++    auto it = pending_invokes_.find(invoke_id);
++    if (it != pending_invokes_.end()) {
++      bool ok = params->FindBool("ok").value_or(true);
++      const std::string* result_json = params->FindString("resultJson");
++      const std::string* error = params->FindString("error");
++      auto cb = std::move(it->second);
++      pending_invokes_.erase(it);
++      std::move(cb).Run(ok, result_json ? *result_json : "null",
++                        error ? *error : "");
++    }
++    SendReply(client_id, req_id, base::Value(true));
++    return;
++  }
++
++  if (method == "tray.create") {
++    int tray_id = next_tray_id_++;
++    std::string tooltip = params->FindString("tooltip")
++                              ? *params->FindString("tooltip")
++                              : "Echo App";
++    std::string icon =
++        params->FindString("iconPath") ? *params->FindString("iconPath") : "";
++    auto tray = std::make_unique<EchoTrayIcon>(
++        tray_id, tooltip, icon,
++        base::BindRepeating(&EchoShellManager::OnTrayClick,
++                            weak_factory_.GetWeakPtr()),
++        base::BindRepeating(&EchoShellManager::OnTrayMenuClick,
++                            weak_factory_.GetWeakPtr()));
++    bool created = tray->Create();
++    if (!created) {
++      SendError(client_id, req_id, "Failed to create system tray icon");
++      return;
++    }
++    trays_[tray_id] = std::move(tray);
++    base::DictValue res;
++    res.Set("id", tray_id);
++    SendReply(client_id, req_id, base::Value(std::move(res)));
++    return;
++  }
++
++  if (method == "tray.setTooltip") {
++    int tray_id = params->FindInt("trayId").value_or(0);
++    const std::string* tooltip = params->FindString("tooltip");
++    auto it = trays_.find(tray_id);
++    if (it == trays_.end() || !tooltip) {
++      SendError(client_id, req_id, "Invalid trayId or tooltip");
++      return;
++    }
++    it->second->SetTooltip(*tooltip);
++    SendReply(client_id, req_id, base::Value(true));
++    return;
++  }
++
++  if (method == "tray.setMenu") {
++    int tray_id = params->FindInt("trayId").value_or(0);
++    const base::ListValue* items_list = params->FindList("items");
++    auto it = trays_.find(tray_id);
++    if (it == trays_.end() || !items_list) {
++      SendError(client_id, req_id, "Invalid trayId or items");
++      return;
++    }
++    std::vector<TrayMenuItem> items;
++    for (const base::Value& v : *items_list) {
++      if (!v.is_dict()) continue;
++      const base::DictValue& d = v.GetDict();
++      TrayMenuItem item;
++      if (const std::string* type = d.FindString("type");
++          type && *type == "separator") {
++        item.separator = true;
++      } else {
++        if (const std::string* id = d.FindString("id")) item.id = *id;
++        if (const std::string* lbl = d.FindString("label")) item.label = *lbl;
++        item.enabled = d.FindBool("enabled").value_or(true);
++        item.checked = d.FindBool("checked").value_or(false);
++      }
++      items.push_back(std::move(item));
++    }
++    it->second->SetMenu(std::move(items));
++    SendReply(client_id, req_id, base::Value(true));
++    return;
++  }
++
++  if (method == "tray.destroy") {
++    int tray_id = params->FindInt("trayId").value_or(0);
++    trays_.erase(tray_id);
++    SendReply(client_id, req_id, base::Value(true));
++    return;
++  }
++
++  if (method == "dialog.showOpenDialog" || method == "dialog.showSaveDialog" ||
++      method == "dialog.showMessageBox") {
++    HWND owner = nullptr;
++    if (std::optional<int> wid = params->FindInt("windowId")) {
++      if (auto* w = LookupWindow(*wid)) {
++        owner = w->GetHwnd();
++      }
++    }
++    base::DictValue res;
++    if (method == "dialog.showOpenDialog") {
++      res = ShowOpenDialogWin(owner, *params);
++    } else if (method == "dialog.showSaveDialog") {
++      res = ShowSaveDialogWin(owner, *params);
++    } else {
++      res = ShowMessageBoxWin(owner, *params);
++    }
++    SendReply(client_id, req_id, base::Value(std::move(res)));
++    return;
++  }
++
++  SendError(client_id, req_id, "Unknown method: " + method);
++}
++
++void EchoShellManager::OnIpcDisconnect(EchoIpcServer::ClientId client_id) {
++  // Keep running if windows are still open; otherwise no-op.
++}
++
++void EchoShellManager::SendReply(EchoIpcServer::ClientId client_id,
++                                 int req_id,
++                                 base::Value result) {
++  if (!ipc_server_ || req_id <= 0) {
++    return;
++  }
++  base::DictValue msg;
++  msg.Set("reqId", req_id);
++  msg.Set("result", std::move(result));
++  ipc_server_->SendToClient(client_id, msg);
++}
++
++void EchoShellManager::SendError(EchoIpcServer::ClientId client_id,
++                                 int req_id,
++                                 const std::string& message) {
++  if (!ipc_server_ || req_id <= 0) {
++    return;
++  }
++  base::DictValue msg;
++  msg.Set("reqId", req_id);
++  msg.Set("error", message);
++  ipc_server_->SendToClient(client_id, msg);
++}
++
++void EchoShellManager::OnWindowEvent(int window_id,
++                                     const std::string& event,
++                                     base::DictValue payload) {
++  if (!ipc_server_) {
++    return;
++  }
++  base::DictValue msg;
++  msg.Set("event", "window.event");
++  msg.Set("windowId", window_id);
++  msg.Set("name", event);
++  msg.Set("payload", std::move(payload));
++  ipc_server_->Broadcast(msg);
++}
++
++void EchoShellManager::OnWindowClosed(int window_id) {
++  frame_clients_.erase(window_id);
++  windows_.erase(window_id);
++  if (windows_.empty()) {
++    if (ipc_server_) {
++      base::DictValue evt;
++      evt.Set("event", "app.windowAllClosed");
++      ipc_server_->Broadcast(evt);
++    }
++    if (quit_on_all_windows_closed_) {
++      QuitApp();
++    }
++  }
++}
++
++void EchoShellManager::OnTrayClick(int tray_id) {
++  if (!ipc_server_) {
++    return;
++  }
++  base::DictValue evt;
++  evt.Set("event", "tray.click");
++  evt.Set("trayId", tray_id);
++  ipc_server_->Broadcast(evt);
++}
++
++void EchoShellManager::OnTrayMenuClick(int tray_id,
++                                       const std::string& item_id) {
++  if (!ipc_server_) {
++    return;
++  }
++  base::DictValue evt;
++  evt.Set("event", "tray.menuClick");
++  evt.Set("trayId", tray_id);
++  evt.Set("itemId", item_id);
++  ipc_server_->Broadcast(evt);
++}
++
++EchoBrowserWindow* EchoShellManager::LookupWindow(int window_id) const {
++  auto it = windows_.find(window_id);
++  return it == windows_.end() ? nullptr : it->second.get();
++}
++
++void EchoShellManager::QuitApp() {
++  if (quit_closure_) {
++    std::move(quit_closure_).Run();
++  }
++}
++
++}  // namespace echo
+diff --git a/echo_shell/browser/echo_shell_manager.h b/echo_shell/browser/echo_shell_manager.h
+new file mode 100644
+index 0000000000..e40e833463
+--- /dev/null
++++ b/echo_shell/browser/echo_shell_manager.h
+@@ -0,0 +1,115 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#ifndef ECHO_SHELL_BROWSER_ECHO_SHELL_MANAGER_H_
++#define ECHO_SHELL_BROWSER_ECHO_SHELL_MANAGER_H_
++
++#include <cstdint>
++#include <map>
++#include <memory>
++#include <string>
++
++#include "base/files/file_path.h"
++#include "base/functional/callback.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/values.h"
++#include "echo_shell/browser/echo_ipc_server.h"
++#include "echo_shell/common/echo_ipc.mojom.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/remote.h"
++
++namespace content {
++class BrowserContext;
++class RenderFrameHost;
++}  // namespace content
++
++namespace echo {
++
++class EchoBrowserWindow;
++class EchoTrayIcon;
++
++// Central browser-process manager for EchoShell windows, trays, dialogs,
++// app:// root directory, and Renderer Mojo <-> Main Process Named Pipe IPC.
++class EchoShellManager {
++ public:
++  static EchoShellManager* Get();
++
++  EchoShellManager(content::BrowserContext* browser_context,
++                   base::OnceClosure quit_closure);
++  ~EchoShellManager();
++
++  EchoShellManager(const EchoShellManager&) = delete;
++  EchoShellManager& operator=(const EchoShellManager&) = delete;
++
++  void Start(const std::string& pipe_name);
++  void Shutdown();
++
++  void SetAppRoot(const base::FilePath& app_root);
++  const base::FilePath& app_root() const { return app_root_; }
++
++  // Creates a window directly (used by standalone CLI launch or IPC).
++  int CreateBrowserWindow(const base::DictValue& options);
++
++  // Called by EchoContentBrowserClient::RegisterBrowserInterfaceBindersForFrame
++  void BindFrameHost(
++      content::RenderFrameHost* rfh,
++      mojo::PendingReceiver<mojom::EchoFrameHost> receiver);
++
++  // Called by FrameHostImpl when renderer calls ipcRenderer.invoke / send.
++  void OnRendererRegisterClient(
++      int window_id,
++      mojo::PendingRemote<mojom::EchoFrameClient> client);
++  void OnRendererInvoke(int window_id,
++                        const std::string& channel,
++                        const std::string& args_json,
++                        mojom::EchoFrameHost::InvokeCallback callback);
++  void OnRendererSend(int window_id,
++                      const std::string& channel,
++                      const std::string& args_json);
++
++  int FindWindowIdForRenderFrameHost(content::RenderFrameHost* rfh) const;
++
++ private:
++  void OnIpcMessage(EchoIpcServer::ClientId client_id,
++                    base::DictValue message);
++  void OnIpcDisconnect(EchoIpcServer::ClientId client_id);
++
++  void SendReply(EchoIpcServer::ClientId client_id,
++                 int req_id,
++                 base::Value result);
++  void SendError(EchoIpcServer::ClientId client_id,
++                 int req_id,
++                 const std::string& message);
++
++  void OnWindowEvent(int window_id,
++                     const std::string& event,
++                     base::DictValue payload);
++  void OnWindowClosed(int window_id);
++  void OnTrayClick(int tray_id);
++  void OnTrayMenuClick(int tray_id, const std::string& item_id);
++
++  EchoBrowserWindow* LookupWindow(int window_id) const;
++  void QuitApp();
++
++  raw_ptr<content::BrowserContext> browser_context_;
++  base::OnceClosure quit_closure_;
++  base::FilePath app_root_;
++  std::unique_ptr<EchoIpcServer> ipc_server_;
++
++  int next_window_id_ = 1;
++  int next_tray_id_ = 1;
++  uint64_t next_invoke_id_ = 1;
++  bool quit_on_all_windows_closed_ = true;
++
++  std::map<int, std::unique_ptr<EchoBrowserWindow>> windows_;
++  std::map<int, std::unique_ptr<EchoTrayIcon>> trays_;
++  std::map<int, mojo::Remote<mojom::EchoFrameClient>> frame_clients_;
++  std::map<uint64_t, mojom::EchoFrameHost::InvokeCallback> pending_invokes_;
++
++  base::WeakPtrFactory<EchoShellManager> weak_factory_{this};
++};
++
++}  // namespace echo
++
++#endif  // ECHO_SHELL_BROWSER_ECHO_SHELL_MANAGER_H_
+diff --git a/echo_shell/browser/echo_tray_and_dialog_win.cc b/echo_shell/browser/echo_tray_and_dialog_win.cc
+new file mode 100644
+index 0000000000..6c8f6442ad
+--- /dev/null
++++ b/echo_shell/browser/echo_tray_and_dialog_win.cc
+@@ -0,0 +1,333 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#include "echo_shell/browser/echo_tray_and_dialog_win.h"
++
++#include <commdlg.h>
++#include <shellapi.h>
++#include <shobjidl.h>
++#include <wrl/client.h>
++
++#include <algorithm>
++#include <utility>
++
++#include "base/containers/span.h"
++#include "base/strings/utf_string_conversions.h"
++
++namespace echo {
++
++namespace {
++
++constexpr UINT kTrayCallbackMsg = WM_APP + 0x55;
++constexpr wchar_t kTrayWindowClass[] = L"EchoShellTrayMessageWindow";
++
++void CopyTooltip(NOTIFYICONDATAW* nid, const std::wstring& tip) {
++  base::span<wchar_t> dst(nid->szTip);
++  size_t count = std::min(tip.size(), dst.size() - 1);
++  dst.first(count).copy_from(base::span(tip).first(count));
++  dst[count] = L'\0';
++}
++
++}  // namespace
++
++EchoTrayIcon::EchoTrayIcon(int tray_id,
++                           const std::string& tooltip,
++                           const std::string& icon_path,
++                           OnClickCallback on_click,
++                           OnMenuClickCallback on_menu_click)
++    : tray_id_(tray_id),
++      tooltip_(tooltip),
++      icon_path_(icon_path),
++      on_click_(std::move(on_click)),
++      on_menu_click_(std::move(on_menu_click)) {}
++
++EchoTrayIcon::~EchoTrayIcon() {
++  Destroy();
++}
++
++bool EchoTrayIcon::Create() {
++  HINSTANCE hinst = GetModuleHandleW(nullptr);
++  WNDCLASSEXW wc = {};
++  wc.cbSize = sizeof(wc);
++  wc.lpfnWndProc = &EchoTrayIcon::WndProc;
++  wc.hInstance = hinst;
++  wc.lpszClassName = kTrayWindowClass;
++  RegisterClassExW(&wc);
++
++  // Use a hidden top-level WS_OVERLAPPED window (not HWND_MESSAGE) so
++  // Shell_NotifyIconW and TaskbarCreated messages work reliably on Windows 11.
++  hwnd_ = CreateWindowExW(0, kTrayWindowClass, L"EchoTray", WS_OVERLAPPED,
++                          0, 0, 0, 0, nullptr, nullptr, hinst, this);
++  if (!hwnd_) {
++    return false;
++  }
++
++  if (!icon_path_.empty()) {
++    std::wstring wide_icon = base::UTF8ToWide(icon_path_);
++    hicon_ = static_cast<HICON>(LoadImageW(nullptr, wide_icon.c_str(),
++                                           IMAGE_ICON, 16, 16,
++                                           LR_LOADFROMFILE));
++    if (hicon_) {
++      owns_icon_ = true;
++    }
++  }
++  if (!hicon_) {
++    hicon_ = LoadIconW(nullptr, IDI_APPLICATION);
++    owns_icon_ = false;
++  }
++
++  NOTIFYICONDATAW nid = {};
++  nid.cbSize = sizeof(nid);
++  nid.hWnd = hwnd_;
++  nid.uID = static_cast<UINT>(tray_id_);
++  nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
++  nid.uCallbackMessage = kTrayCallbackMsg;
++  nid.hIcon = hicon_;
++  CopyTooltip(&nid, base::UTF8ToWide(tooltip_));
++
++  added_ = Shell_NotifyIconW(NIM_ADD, &nid) != FALSE;
++  return added_;
++}
++
++void EchoTrayIcon::SetTooltip(const std::string& tooltip) {
++  tooltip_ = tooltip;
++  if (!added_ || !hwnd_) {
++    return;
++  }
++  NOTIFYICONDATAW nid = {};
++  nid.cbSize = sizeof(nid);
++  nid.hWnd = hwnd_;
++  nid.uID = static_cast<UINT>(tray_id_);
++  nid.uFlags = NIF_TIP;
++  CopyTooltip(&nid, base::UTF8ToWide(tooltip_));
++  Shell_NotifyIconW(NIM_MODIFY, &nid);
++}
++
++void EchoTrayIcon::SetMenu(std::vector<TrayMenuItem> items) {
++  menu_items_ = std::move(items);
++  for (size_t i = 0; i < menu_items_.size(); ++i) {
++    menu_items_[i].command_id = 1000 + static_cast<int>(i);
++  }
++}
++
++void EchoTrayIcon::Destroy() {
++  if (added_ && hwnd_) {
++    NOTIFYICONDATAW nid = {};
++    nid.cbSize = sizeof(nid);
++    nid.hWnd = hwnd_;
++    nid.uID = static_cast<UINT>(tray_id_);
++    Shell_NotifyIconW(NIM_DELETE, &nid);
++    added_ = false;
++  }
++  if (hwnd_) {
++    DestroyWindow(hwnd_);
++    hwnd_ = nullptr;
++  }
++  if (owns_icon_ && hicon_) {
++    DestroyIcon(hicon_);
++    hicon_ = nullptr;
++    owns_icon_ = false;
++  }
++}
++
++void EchoTrayIcon::ShowContextMenu() {
++  if (menu_items_.empty() || !hwnd_) {
++    return;
++  }
++  HMENU menu = CreatePopupMenu();
++  if (!menu) {
++    return;
++  }
++  for (const auto& item : menu_items_) {
++    if (item.separator) {
++      AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
++    } else {
++      UINT flags = MF_STRING;
++      if (!item.enabled) {
++        flags |= MF_GRAYED;
++      }
++      if (item.checked) {
++        flags |= MF_CHECKED;
++      }
++      std::wstring label = base::UTF8ToWide(item.label);
++      AppendMenuW(menu, flags, static_cast<UINT_PTR>(item.command_id),
++                  label.c_str());
++    }
++  }
++  POINT pt = {};
++  GetCursorPos(&pt);
++  SetForegroundWindow(hwnd_);
++  UINT cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y,
++                            0, hwnd_, nullptr);
++  DestroyMenu(menu);
++
++  if (cmd != 0 && on_menu_click_) {
++    for (const auto& item : menu_items_) {
++      if (item.command_id == static_cast<int>(cmd)) {
++        on_menu_click_.Run(tray_id_, item.id.empty() ? item.label : item.id);
++        break;
++      }
++    }
++  }
++}
++
++// static
++LRESULT CALLBACK EchoTrayIcon::WndProc(HWND hwnd,
++                                       UINT msg,
++                                       WPARAM wparam,
++                                       LPARAM lparam) {
++  EchoTrayIcon* self = nullptr;
++  if (msg == WM_NCCREATE) {
++    auto* cs = reinterpret_cast<CREATESTRUCTW*>(lparam);
++    self = reinterpret_cast<EchoTrayIcon*>(cs->lpCreateParams);
++    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
++  } else {
++    self = reinterpret_cast<EchoTrayIcon*>(
++        GetWindowLongPtrW(hwnd, GWLP_USERDATA));
++  }
++
++  if (self && msg == kTrayCallbackMsg) {
++    if (lparam == WM_LBUTTONUP || lparam == WM_LBUTTONDBLCLK) {
++      if (self->on_click_) {
++        self->on_click_.Run(self->tray_id_);
++      }
++      return 0;
++    }
++    if (lparam == WM_RBUTTONUP || lparam == WM_CONTEXTMENU) {
++      self->ShowContextMenu();
++      return 0;
++    }
++  }
++  return DefWindowProcW(hwnd, msg, wparam, lparam);
++}
++
++base::DictValue ShowOpenDialogWin(HWND owner, const base::DictValue& options) {
++  base::DictValue result;
++  base::ListValue paths;
++  bool canceled = true;
++
++  Microsoft::WRL::ComPtr<IFileOpenDialog> dialog;
++  HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr,
++                                CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog));
++  if (SUCCEEDED(hr) && dialog) {
++    DWORD flags = FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST;
++    if (const base::ListValue* props = options.FindList("properties")) {
++      for (const base::Value& p : *props) {
++        if (!p.is_string()) {
++          continue;
++        }
++        const std::string& s = p.GetString();
++        if (s == "openDirectory") {
++          flags |= FOS_PICKFOLDERS;
++        } else if (s == "multiSelections") {
++          flags |= FOS_ALLOWMULTISELECT;
++        }
++      }
++    }
++    dialog->SetOptions(flags);
++
++    if (const std::string* title = options.FindString("title")) {
++      std::wstring wtitle = base::UTF8ToWide(*title);
++      dialog->SetTitle(wtitle.c_str());
++    }
++
++    if (SUCCEEDED(dialog->Show(owner))) {
++      Microsoft::WRL::ComPtr<IShellItemArray> items;
++      if (SUCCEEDED(dialog->GetResults(&items)) && items) {
++        DWORD count = 0;
++        items->GetCount(&count);
++        for (DWORD i = 0; i < count; ++i) {
++          Microsoft::WRL::ComPtr<IShellItem> item;
++          if (SUCCEEDED(items->GetItemAt(i, &item)) && item) {
++            PWSTR psz_path = nullptr;
++            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &psz_path)) &&
++                psz_path) {
++              paths.Append(base::WideToUTF8(psz_path));
++              CoTaskMemFree(psz_path);
++            }
++          }
++        }
++        canceled = paths.empty();
++      }
++    }
++  }
++
++  result.Set("canceled", canceled);
++  result.Set("filePaths", std::move(paths));
++  return result;
++}
++
++base::DictValue ShowSaveDialogWin(HWND owner, const base::DictValue& options) {
++  base::DictValue result;
++  bool canceled = true;
++  std::string file_path;
++
++  Microsoft::WRL::ComPtr<IFileSaveDialog> dialog;
++  HRESULT hr = CoCreateInstance(CLSID_FileSaveDialog, nullptr,
++                                CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog));
++  if (SUCCEEDED(hr) && dialog) {
++    dialog->SetOptions(FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT);
++    if (const std::string* title = options.FindString("title")) {
++      std::wstring wtitle = base::UTF8ToWide(*title);
++      dialog->SetTitle(wtitle.c_str());
++    }
++    if (const std::string* default_path = options.FindString("defaultPath")) {
++      std::wstring wname = base::UTF8ToWide(*default_path);
++      dialog->SetFileName(wname.c_str());
++    }
++    if (SUCCEEDED(dialog->Show(owner))) {
++      Microsoft::WRL::ComPtr<IShellItem> item;
++      if (SUCCEEDED(dialog->GetResult(&item)) && item) {
++        PWSTR psz_path = nullptr;
++        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &psz_path)) &&
++            psz_path) {
++          file_path = base::WideToUTF8(psz_path);
++          CoTaskMemFree(psz_path);
++          canceled = false;
++        }
++      }
++    }
++  }
++
++  result.Set("canceled", canceled);
++  result.Set("filePath", file_path);
++  return result;
++}
++
++base::DictValue ShowMessageBoxWin(HWND owner, const base::DictValue& options) {
++  std::wstring title = L"Echo App";
++  std::wstring message;
++  if (const std::string* t = options.FindString("title")) {
++    title = base::UTF8ToWide(*t);
++  }
++  if (const std::string* m = options.FindString("message")) {
++    message = base::UTF8ToWide(*m);
++  }
++  if (const std::string* detail = options.FindString("detail")) {
++    if (!detail->empty()) {
++      message += L"\n\n" + base::UTF8ToWide(*detail);
++    }
++  }
++
++  UINT flags = MB_OK;
++  if (const std::string* type = options.FindString("type")) {
++    if (*type == "info") {
++      flags |= MB_ICONINFORMATION;
++    } else if (*type == "warning") {
++      flags |= MB_ICONWARNING;
++    } else if (*type == "error") {
++      flags |= MB_ICONERROR;
++    } else if (*type == "question") {
++      flags = MB_YESNO | MB_ICONQUESTION;
++    }
++  }
++
++  int ret = MessageBoxW(owner, message.c_str(), title.c_str(), flags);
++  int response = (ret == IDOK || ret == IDYES) ? 0 : 1;
++
++  base::DictValue result;
++  result.Set("response", response);
++  return result;
++}
++
++}  // namespace echo
+diff --git a/echo_shell/browser/echo_tray_and_dialog_win.h b/echo_shell/browser/echo_tray_and_dialog_win.h
+new file mode 100644
+index 0000000000..1b83d71179
+--- /dev/null
++++ b/echo_shell/browser/echo_tray_and_dialog_win.h
+@@ -0,0 +1,75 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#ifndef ECHO_SHELL_BROWSER_ECHO_TRAY_AND_DIALOG_WIN_H_
++#define ECHO_SHELL_BROWSER_ECHO_TRAY_AND_DIALOG_WIN_H_
++
++#include <windows.h>
++
++#include <string>
++#include <vector>
++
++#include "base/functional/callback.h"
++#include "base/values.h"
++
++namespace echo {
++
++struct TrayMenuItem {
++  int command_id = 0;
++  std::string id;
++  std::string label;
++  bool separator = false;
++  bool enabled = true;
++  bool checked = false;
++};
++
++// Native Windows system tray icon (Shell_NotifyIconW) with context menu.
++class EchoTrayIcon {
++ public:
++  using OnClickCallback = base::RepeatingCallback<void(int tray_id)>;
++  using OnMenuClickCallback =
++      base::RepeatingCallback<void(int tray_id, const std::string& item_id)>;
++
++  EchoTrayIcon(int tray_id,
++               const std::string& tooltip,
++               const std::string& icon_path,
++               OnClickCallback on_click,
++               OnMenuClickCallback on_menu_click);
++  ~EchoTrayIcon();
++
++  EchoTrayIcon(const EchoTrayIcon&) = delete;
++  EchoTrayIcon& operator=(const EchoTrayIcon&) = delete;
++
++  bool Create();
++  void SetTooltip(const std::string& tooltip);
++  void SetMenu(std::vector<TrayMenuItem> items);
++  void Destroy();
++
++ private:
++  static LRESULT CALLBACK WndProc(HWND hwnd,
++                                  UINT msg,
++                                  WPARAM wparam,
++                                  LPARAM lparam);
++  void ShowContextMenu();
++
++  int tray_id_;
++  std::string tooltip_;
++  std::string icon_path_;
++  OnClickCallback on_click_;
++  OnMenuClickCallback on_menu_click_;
++
++  HWND hwnd_ = nullptr;
++  HICON hicon_ = nullptr;
++  bool owns_icon_ = false;
++  bool added_ = false;
++  std::vector<TrayMenuItem> menu_items_;
++};
++
++// Native Windows dialogs (Electron `dialog` compatible).
++base::DictValue ShowOpenDialogWin(HWND owner, const base::DictValue& options);
++base::DictValue ShowSaveDialogWin(HWND owner, const base::DictValue& options);
++base::DictValue ShowMessageBoxWin(HWND owner, const base::DictValue& options);
++
++}  // namespace echo
++
++#endif  // ECHO_SHELL_BROWSER_ECHO_TRAY_AND_DIALOG_WIN_H_
+diff --git a/echo_shell/browser/echo_url_loader_factory.cc b/echo_shell/browser/echo_url_loader_factory.cc
+new file mode 100644
+index 0000000000..fa7946c0e5
+--- /dev/null
++++ b/echo_shell/browser/echo_url_loader_factory.cc
+@@ -0,0 +1,116 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#include "echo_shell/browser/echo_url_loader_factory.h"
++
++#include <string>
++#include <utility>
++
++#include "base/files/file_util.h"
++#include "base/memory/scoped_refptr.h"
++#include "base/strings/escape.h"
++#include "base/strings/string_split.h"
++#include "base/strings/utf_string_conversions.h"
++#include "content/public/browser/file_url_loader.h"
++#include "mojo/public/cpp/bindings/remote.h"
++#include "net/base/filename_util.h"
++#include "net/base/net_errors.h"
++#include "net/http/http_response_headers.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/url_loader_completion_status.h"
++
++namespace echo {
++
++namespace {
++
++bool ResolveSafeAppPath(const base::FilePath& root,
++                        const GURL& url,
++                        base::FilePath* out_path) {
++  if (root.empty() || !url.is_valid()) {
++    return false;
++  }
++
++  std::string raw_path = base::UnescapeBinaryURLComponent(url.path());
++  if (raw_path.empty() || raw_path == "/") {
++    raw_path = "/index.html";
++  }
++
++  base::FilePath resolved = root;
++  for (const std::string& segment : base::SplitString(
++           raw_path, "/", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
++    if (segment == "." || segment == ".." ||
++        segment.find('\\') != std::string::npos ||
++        segment.find(':') != std::string::npos) {
++      return false;
++    }
++    resolved = resolved.Append(base::UTF8ToWide(segment));
++  }
++
++  if (base::DirectoryExists(resolved)) {
++    resolved = resolved.Append(FILE_PATH_LITERAL("index.html"));
++  }
++
++  // Ensure canonical path stays inside root.
++  base::FilePath abs_root = base::MakeAbsoluteFilePath(root);
++  base::FilePath abs_target = base::MakeAbsoluteFilePath(resolved);
++  if (abs_root.empty() || abs_target.empty()) {
++    return false;
++  }
++  if (!abs_root.IsParent(abs_target) && abs_root != abs_target) {
++    return false;
++  }
++
++  *out_path = abs_target;
++  return true;
++}
++
++}  // namespace
++
++// static
++mojo::PendingRemote<network::mojom::URLLoaderFactory>
++EchoAppURLLoaderFactory::Create(const base::FilePath& app_root) {
++  mojo::PendingRemote<network::mojom::URLLoaderFactory> pending_remote;
++  base::MakeSelfDeleting<EchoAppURLLoaderFactory>(
++      pending_remote.InitWithNewPipeAndPassReceiver(), app_root);
++  return pending_remote;
++}
++
++EchoAppURLLoaderFactory::EchoAppURLLoaderFactory(
++    mojo::PendingReceiver<network::mojom::URLLoaderFactory> factory_receiver,
++    base::FilePath app_root,
++    base::SelfDeletingPassKey key)
++    : network::SelfDeletingURLLoaderFactory(std::move(factory_receiver), key),
++      app_root_(std::move(app_root)) {}
++
++EchoAppURLLoaderFactory::~EchoAppURLLoaderFactory() = default;
++
++void EchoAppURLLoaderFactory::CreateLoaderAndStart(
++    mojo::PendingReceiver<network::mojom::URLLoader> loader,
++    int32_t request_id,
++    uint32_t options,
++    const network::ResourceRequest& request,
++    mojo::PendingRemote<network::mojom::URLLoaderClient> client,
++    const net::MutableNetworkTrafficAnnotationTag& traffic_annotation) {
++  base::FilePath target_path;
++  if (!ResolveSafeAppPath(app_root_, request.url, &target_path)) {
++    mojo::Remote<network::mojom::URLLoaderClient> client_remote(
++        std::move(client));
++    client_remote->OnComplete(
++        network::URLLoaderCompletionStatus(net::ERR_FILE_NOT_FOUND));
++    return;
++  }
++
++  network::ResourceRequest file_request = request;
++  file_request.url = net::FilePathToFileURL(target_path);
++
++  auto headers =
++      base::MakeRefCounted<net::HttpResponseHeaders>("HTTP/1.1 200 OK");
++  headers->AddHeader("Access-Control-Allow-Origin", "*");
++  headers->AddHeader("Cache-Control", "no-cache");
++
++  content::CreateFileURLLoaderBypassingSecurityChecks(
++      file_request, std::move(loader), std::move(client), nullptr,
++      /*allow_directory_listing=*/false, std::move(headers));
++}
++
++}  // namespace echo
+diff --git a/echo_shell/browser/echo_url_loader_factory.h b/echo_shell/browser/echo_url_loader_factory.h
+new file mode 100644
+index 0000000000..efd54b8a1a
+--- /dev/null
++++ b/echo_shell/browser/echo_url_loader_factory.h
+@@ -0,0 +1,47 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#ifndef ECHO_SHELL_BROWSER_ECHO_URL_LOADER_FACTORY_H_
++#define ECHO_SHELL_BROWSER_ECHO_URL_LOADER_FACTORY_H_
++
++#include "base/files/file_path.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/pending_remote.h"
++#include "services/network/public/cpp/self_deleting_url_loader_factory.h"
++
++namespace echo {
++
++// Serves app:// and echo:// URLs directly from a configured local app root
++// directory with strict traversal checks and automatic index.html resolution.
++class EchoAppURLLoaderFactory : public network::SelfDeletingURLLoaderFactory {
++ public:
++  static mojo::PendingRemote<network::mojom::URLLoaderFactory> Create(
++      const base::FilePath& app_root);
++
++  EchoAppURLLoaderFactory(
++      mojo::PendingReceiver<network::mojom::URLLoaderFactory> factory_receiver,
++      base::FilePath app_root,
++      base::SelfDeletingPassKey key);
++
++  EchoAppURLLoaderFactory(const EchoAppURLLoaderFactory&) = delete;
++  EchoAppURLLoaderFactory& operator=(const EchoAppURLLoaderFactory&) = delete;
++
++ private:
++  ~EchoAppURLLoaderFactory() override;
++
++  // network::mojom::URLLoaderFactory:
++  void CreateLoaderAndStart(
++      mojo::PendingReceiver<network::mojom::URLLoader> loader,
++      int32_t request_id,
++      uint32_t options,
++      const network::ResourceRequest& request,
++      mojo::PendingRemote<network::mojom::URLLoaderClient> client,
++      const net::MutableNetworkTrafficAnnotationTag& traffic_annotation)
++      override;
++
++  base::FilePath app_root_;
++};
++
++}  // namespace echo
++
++#endif  // ECHO_SHELL_BROWSER_ECHO_URL_LOADER_FACTORY_H_
+diff --git a/echo_shell/common/BUILD.gn b/echo_shell/common/BUILD.gn
+new file mode 100644
+index 0000000000..a188e6779c
+--- /dev/null
++++ b/echo_shell/common/BUILD.gn
+@@ -0,0 +1,8 @@
++# Copyright 2026 Echo Shell Authors
++# Use of this source code is governed by a BSD-style license.
++
++import("//mojo/public/tools/bindings/mojom.gni")
++
++mojom("mojom") {
++  sources = [ "echo_ipc.mojom" ]
++}
+diff --git a/echo_shell/common/echo_content_client.cc b/echo_shell/common/echo_content_client.cc
+new file mode 100644
+index 0000000000..053c9955b1
+--- /dev/null
++++ b/echo_shell/common/echo_content_client.cc
+@@ -0,0 +1,52 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#include "echo_shell/common/echo_content_client.h"
++
++#include "base/memory/ref_counted_memory.h"
++#include "echo_shell/common/echo_switches.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/resource/resource_bundle.h"
++
++namespace echo {
++
++EchoContentClient::EchoContentClient() = default;
++EchoContentClient::~EchoContentClient() = default;
++
++std::u16string EchoContentClient::GetLocalizedString(int message_id) {
++  return l10n_util::GetStringUTF16(message_id);
++}
++
++std::string_view EchoContentClient::GetDataResource(
++    int resource_id,
++    ui::ResourceScaleFactor scale_factor) {
++  return ui::ResourceBundle::GetSharedInstance().GetRawDataResourceForScale(
++      resource_id, scale_factor);
++}
++
++scoped_refptr<base::RefCountedMemory> EchoContentClient::GetDataResourceBytes(
++    int resource_id) {
++  return ui::ResourceBundle::GetSharedInstance().LoadDataResourceBytes(
++      resource_id);
++}
++
++std::string EchoContentClient::GetDataResourceString(int resource_id) {
++  return ui::ResourceBundle::GetSharedInstance().LoadDataResourceString(
++      resource_id);
++}
++
++gfx::Image& EchoContentClient::GetNativeImageNamed(int resource_id) {
++  return ui::ResourceBundle::GetSharedInstance().GetNativeImageNamed(
++      resource_id);
++}
++
++void EchoContentClient::AddAdditionalSchemes(Schemes* schemes) {
++  for (const char* scheme : {switches::kAppScheme, switches::kEchoScheme}) {
++    schemes->standard_schemes.push_back(scheme);
++    schemes->secure_schemes.push_back(scheme);
++    schemes->cors_enabled_schemes.push_back(scheme);
++    schemes->service_worker_schemes.push_back(scheme);
++  }
++}
++
++}  // namespace echo
+diff --git a/echo_shell/common/echo_content_client.h b/echo_shell/common/echo_content_client.h
+new file mode 100644
+index 0000000000..136cb4a06d
+--- /dev/null
++++ b/echo_shell/common/echo_content_client.h
+@@ -0,0 +1,36 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#ifndef ECHO_SHELL_COMMON_ECHO_CONTENT_CLIENT_H_
++#define ECHO_SHELL_COMMON_ECHO_CONTENT_CLIENT_H_
++
++#include <string>
++#include <string_view>
++
++#include "content/public/common/content_client.h"
++
++namespace echo {
++
++class EchoContentClient : public content::ContentClient {
++ public:
++  EchoContentClient();
++  ~EchoContentClient() override;
++
++  EchoContentClient(const EchoContentClient&) = delete;
++  EchoContentClient& operator=(const EchoContentClient&) = delete;
++
++  // content::ContentClient:
++  std::u16string GetLocalizedString(int message_id) override;
++  std::string_view GetDataResource(
++      int resource_id,
++      ui::ResourceScaleFactor scale_factor) override;
++  scoped_refptr<base::RefCountedMemory> GetDataResourceBytes(
++      int resource_id) override;
++  std::string GetDataResourceString(int resource_id) override;
++  gfx::Image& GetNativeImageNamed(int resource_id) override;
++  void AddAdditionalSchemes(Schemes* schemes) override;
++};
++
++}  // namespace echo
++
++#endif  // ECHO_SHELL_COMMON_ECHO_CONTENT_CLIENT_H_
+diff --git a/echo_shell/common/echo_ipc.mojom b/echo_shell/common/echo_ipc.mojom
+new file mode 100644
+index 0000000000..c5de14bba2
+--- /dev/null
++++ b/echo_shell/common/echo_ipc.mojom
+@@ -0,0 +1,25 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++module echo.mojom;
++
++// Implemented in the browser process, called by renderer frames on trusted
++// origins (app://, echo://, file://, localhost) to implement Electron-style
++// ipcRenderer.invoke / ipcRenderer.send over native Mojo IPC.
++interface EchoFrameHost {
++  // Registers the client receiver for Main -> Renderer messages.
++  RegisterClient(pending_remote<EchoFrameClient> client);
++
++  // Two-way async RPC (ipcRenderer.invoke -> ipcMain.handle).
++  Invoke(string channel, string args_json)
++      => (bool ok, string result_json, string error);
++
++  // One-way message (ipcRenderer.send -> ipcMain.on).
++  Send(string channel, string args_json);
++};
++
++// Implemented in the renderer process, called by the browser process to push
++// messages (webContents.send -> ipcRenderer.on).
++interface EchoFrameClient {
++  OnMessage(string channel, string args_json);
++};
+diff --git a/echo_shell/common/echo_switches.h b/echo_shell/common/echo_switches.h
+new file mode 100644
+index 0000000000..9c771c2f05
+--- /dev/null
++++ b/echo_shell/common/echo_switches.h
+@@ -0,0 +1,38 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#ifndef ECHO_SHELL_COMMON_ECHO_SWITCHES_H_
++#define ECHO_SHELL_COMMON_ECHO_SWITCHES_H_
++
++namespace echo::switches {
++
++// Named pipe path for Main Process <-> EchoShell IPC.
++inline constexpr char kEchoPipe[] = "echo-pipe";
++
++// Local directory served by app://app/... and echo://app/...
++inline constexpr char kAppRoot[] = "app-root";
++
++// Initial URL to open when launched in standalone mode (no external host).
++inline constexpr char kAppUrl[] = "app-url";
++
++// Custom user data directory for cookies, IndexedDB, LocalStorage, cache.
++inline constexpr char kUserDataDir[] = "user-data-dir";
++
++// Frameless window mode for standalone launches.
++inline constexpr char kFrameless[] = "frameless";
++
++// Window title/size for standalone launches.
++inline constexpr char kAppTitle[] = "app-title";
++inline constexpr char kWindowWidth[] = "window-width";
++inline constexpr char kWindowHeight[] = "window-height";
++
++// Custom scheme names registered as standard secure schemes.
++inline constexpr char kAppScheme[] = "app";
++inline constexpr char kEchoScheme[] = "echo";
++
++// Default Windows Named Pipe path.
++inline constexpr char kDefaultPipeName[] = "\\\\.\\pipe\\echo-shell-ipc";
++
++}  // namespace echo::switches
++
++#endif  // ECHO_SHELL_COMMON_ECHO_SWITCHES_H_
+diff --git a/echo_shell/renderer/echo_content_renderer_client.cc b/echo_shell/renderer/echo_content_renderer_client.cc
+new file mode 100644
+index 0000000000..4db375e620
+--- /dev/null
++++ b/echo_shell/renderer/echo_content_renderer_client.cc
+@@ -0,0 +1,19 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#include "echo_shell/renderer/echo_content_renderer_client.h"
++
++#include "echo_shell/renderer/echo_render_frame_observer.h"
++
++namespace echo {
++
++EchoContentRendererClient::EchoContentRendererClient() = default;
++EchoContentRendererClient::~EchoContentRendererClient() = default;
++
++void EchoContentRendererClient::RenderFrameCreated(
++    content::RenderFrame* render_frame) {
++  // Self-owned RenderFrameObserver deleted in OnDestruct().
++  new EchoRenderFrameObserver(render_frame);
++}
++
++}  // namespace echo
+diff --git a/echo_shell/renderer/echo_content_renderer_client.h b/echo_shell/renderer/echo_content_renderer_client.h
+new file mode 100644
+index 0000000000..5dedb523d0
+--- /dev/null
++++ b/echo_shell/renderer/echo_content_renderer_client.h
+@@ -0,0 +1,26 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#ifndef ECHO_SHELL_RENDERER_ECHO_CONTENT_RENDERER_CLIENT_H_
++#define ECHO_SHELL_RENDERER_ECHO_CONTENT_RENDERER_CLIENT_H_
++
++#include "content/public/renderer/content_renderer_client.h"
++
++namespace echo {
++
++class EchoContentRendererClient : public content::ContentRendererClient {
++ public:
++  EchoContentRendererClient();
++  ~EchoContentRendererClient() override;
++
++  EchoContentRendererClient(const EchoContentRendererClient&) = delete;
++  EchoContentRendererClient& operator=(const EchoContentRendererClient&) =
++      delete;
++
++  // content::ContentRendererClient:
++  void RenderFrameCreated(content::RenderFrame* render_frame) override;
++};
++
++}  // namespace echo
++
++#endif  // ECHO_SHELL_RENDERER_ECHO_CONTENT_RENDERER_CLIENT_H_
+diff --git a/echo_shell/renderer/echo_render_frame_observer.cc b/echo_shell/renderer/echo_render_frame_observer.cc
+new file mode 100644
+index 0000000000..8716bff116
+--- /dev/null
++++ b/echo_shell/renderer/echo_render_frame_observer.cc
+@@ -0,0 +1,297 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#include "echo_shell/renderer/echo_render_frame_observer.h"
++
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "content/public/renderer/render_frame.h"
++#include "echo_shell/common/echo_switches.h"
++#include "gin/function_template.h"
++#include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
++#include "third_party/blink/public/web/web_document.h"
++#include "third_party/blink/public/web/web_local_frame.h"
++#include "url/gurl.h"
++
++namespace echo {
++
++namespace {
++
++bool IsTrustedUrl(const GURL& url) {
++  if (!url.is_valid()) {
++    return false;
++  }
++  if (url.SchemeIs(switches::kAppScheme) ||
++      url.SchemeIs(switches::kEchoScheme) || url.SchemeIsFile()) {
++    return true;
++  }
++  if (url.SchemeIsHTTPOrHTTPS() &&
++      (url.host() == "localhost" || url.host() == "127.0.0.1")) {
++    return true;
++  }
++  return false;
++}
++
++v8::Local<v8::String> StdToV8String(v8::Isolate* isolate,
++                                    const std::string& s) {
++  return v8::String::NewFromUtf8(isolate, s.data(), v8::NewStringType::kNormal,
++                                 static_cast<int>(s.size()))
++      .ToLocalChecked();
++}
++
++constexpr char kBootstrapScript[] = R"JS(
++(function(invokeRaw, sendRaw, setDispatcher) {
++  const listeners = new Map();
++  setDispatcher(function(channel, argsJson) {
++    const set = listeners.get(channel);
++    if (!set || set.size === 0) return;
++    let parsed = [];
++    try { parsed = JSON.parse(argsJson || "[]"); } catch {}
++    if (!Array.isArray(parsed)) parsed = [parsed];
++    for (const fn of Array.from(set)) {
++      try { fn({ sender: api }, ...parsed); } catch (e) { console.error(e); }
++    }
++  });
++  const api = Object.freeze({
++    invoke(channel, ...args) {
++      return invokeRaw(String(channel), JSON.stringify(args)).then((resJson) => {
++        if (resJson === undefined || resJson === "") return undefined;
++        return JSON.parse(resJson);
++      });
++    },
++    send(channel, ...args) {
++      sendRaw(String(channel), JSON.stringify(args));
++    },
++    on(channel, listener) {
++      if (typeof listener !== "function") return () => {};
++      const key = String(channel);
++      let set = listeners.get(key);
++      if (!set) { set = new Set(); listeners.set(key, set); }
++      set.add(listener);
++      return () => set.delete(listener);
++    },
++    once(channel, listener) {
++      if (typeof listener !== "function") return () => {};
++      const wrapper = (...args) => {
++        off();
++        listener(...args);
++      };
++      const off = api.on(channel, wrapper);
++      return off;
++    },
++    off(channel, listener) {
++      const set = listeners.get(String(channel));
++      if (set) set.delete(listener);
++    },
++    minimize() { return api.invoke("echo:window:minimize"); },
++    maximize() { return api.invoke("echo:window:maximize"); },
++    restore()  { return api.invoke("echo:window:restore"); },
++    close()    { return api.invoke("echo:window:close"); },
++    getVersion() { return api.invoke("echo:version"); },
++  });
++  Object.defineProperty(window, "echoIPC", {
++    value: api, writable: false, configurable: false, enumerable: true
++  });
++  Object.defineProperty(window, "ipcRenderer", {
++    value: api, writable: false, configurable: false, enumerable: true
++  });
++})
++)JS";
++
++}  // namespace
++
++EchoRenderFrameObserver::EchoRenderFrameObserver(
++    content::RenderFrame* render_frame)
++    : content::RenderFrameObserver(render_frame) {}
++
++EchoRenderFrameObserver::~EchoRenderFrameObserver() = default;
++
++void EchoRenderFrameObserver::OnDestruct() {
++  delete this;
++}
++
++void EchoRenderFrameObserver::DidCreateScriptContext(
++    v8::Local<v8::Context> context,
++    int32_t world_id) {
++  if (world_id != 0 || !render_frame()) {
++    return;
++  }
++  blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
++  if (!frame) {
++    return;
++  }
++  GURL url(frame->GetDocument().Url());
++  if (!IsTrustedUrl(url)) {
++    return;
++  }
++  InstallBridge(context);
++}
++
++void EchoRenderFrameObserver::WillReleaseScriptContext(
++    v8::Local<v8::Context> context,
++    int32_t world_id) {
++  if (world_id != 0) {
++    return;
++  }
++  js_dispatcher_.Reset();
++  main_context_.Reset();
++  isolate_ = nullptr;
++  client_receiver_.reset();
++  host_.reset();
++}
++
++void EchoRenderFrameObserver::EnsureHostBound() {
++  if (host_.is_bound() || !render_frame()) {
++    return;
++  }
++  render_frame()->GetBrowserInterfaceBroker().GetInterface(
++      host_.BindNewPipeAndPassReceiver());
++  client_receiver_.reset();
++  host_->RegisterClient(client_receiver_.BindNewPipeAndPassRemote());
++}
++
++void EchoRenderFrameObserver::InstallBridge(v8::Local<v8::Context> context) {
++  v8::Isolate* isolate = v8::Isolate::GetCurrent();
++  if (!isolate) {
++    return;
++  }
++  isolate_ = isolate;
++  v8::HandleScope handle_scope(isolate);
++  v8::Context::Scope context_scope(context);
++
++  main_context_.Reset(isolate, context);
++  EnsureHostBound();
++
++  v8::Local<v8::Function> invoke_fn;
++  v8::Local<v8::Function> send_fn;
++  v8::Local<v8::Function> set_disp_fn;
++  if (!gin::CreateFunctionTemplate(
++           isolate,
++           base::BindRepeating(&EchoRenderFrameObserver::StaticBindInvoke,
++                               weak_factory_.GetWeakPtr()))
++           ->GetFunction(context)
++           .ToLocal(&invoke_fn) ||
++      !gin::CreateFunctionTemplate(
++           isolate, base::BindRepeating(&EchoRenderFrameObserver::BindSend,
++                                        weak_factory_.GetWeakPtr()))
++           ->GetFunction(context)
++           .ToLocal(&send_fn) ||
++      !gin::CreateFunctionTemplate(
++           isolate,
++           base::BindRepeating(&EchoRenderFrameObserver::BindSetDispatcher,
++                               weak_factory_.GetWeakPtr()))
++           ->GetFunction(context)
++           .ToLocal(&set_disp_fn)) {
++    return;
++  }
++
++  v8::Local<v8::String> src = StdToV8String(isolate, kBootstrapScript);
++  v8::Local<v8::Script> script;
++  if (!v8::Script::Compile(context, src).ToLocal(&script)) {
++    return;
++  }
++  v8::Local<v8::Value> factory_val;
++  if (!script->Run(context).ToLocal(&factory_val) ||
++      !factory_val->IsFunction()) {
++    return;
++  }
++  v8::Local<v8::Value> argv[3] = {invoke_fn, send_fn, set_disp_fn};
++  std::ignore = factory_val.As<v8::Function>()->Call(
++      context, context->Global(), 3, argv);
++}
++
++// static
++v8::Local<v8::Value> EchoRenderFrameObserver::StaticBindInvoke(
++    base::WeakPtr<EchoRenderFrameObserver> self,
++    const std::string& channel,
++    const std::string& args_json) {
++  if (!self) {
++    return v8::Undefined(v8::Isolate::GetCurrent());
++  }
++  return self->BindInvoke(channel, args_json);
++}
++
++v8::Local<v8::Value> EchoRenderFrameObserver::BindInvoke(
++    const std::string& channel,
++    const std::string& args_json) {
++  v8::Isolate* isolate = v8::Isolate::GetCurrent();
++  v8::Local<v8::Context> context = isolate->GetCurrentContext();
++  v8::Local<v8::Promise::Resolver> resolver;
++  if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
++    return v8::Undefined(isolate);
++  }
++  v8::Local<v8::Promise> promise = resolver->GetPromise();
++
++  EnsureHostBound();
++  if (!host_.is_bound()) {
++    std::ignore = resolver->Reject(
++        context, v8::Exception::Error(
++                     StdToV8String(isolate, "EchoFrameHost unavailable")));
++    return promise;
++  }
++
++  host_->Invoke(
++      channel, args_json,
++      base::BindOnce(
++          [](base::WeakPtr<EchoRenderFrameObserver> self, v8::Isolate* iso,
++             v8::Global<v8::Context> ctx_global,
++             v8::Global<v8::Promise::Resolver> res_global, bool ok,
++             const std::string& result_json, const std::string& error) {
++            if (!self || ctx_global.IsEmpty() || res_global.IsEmpty()) {
++              return;
++            }
++            v8::Isolate::Scope isolate_scope(iso);
++            v8::HandleScope hs(iso);
++            v8::Local<v8::Context> ctx = ctx_global.Get(iso);
++            v8::Context::Scope cs(ctx);
++            v8::MicrotasksScope microtasks(
++                ctx, v8::MicrotasksScope::kRunMicrotasks);
++            v8::Local<v8::Promise::Resolver> res = res_global.Get(iso);
++            if (ok) {
++              std::ignore =
++                  res->Resolve(ctx, StdToV8String(iso, result_json));
++            } else {
++              std::ignore = res->Reject(
++                  ctx, v8::Exception::Error(StdToV8String(
++                           iso, error.empty() ? "IPC invoke failed" : error)));
++            }
++          },
++          weak_factory_.GetWeakPtr(), isolate,
++          v8::Global<v8::Context>(isolate, context),
++          v8::Global<v8::Promise::Resolver>(isolate, resolver)));
++
++  return promise;
++}
++
++void EchoRenderFrameObserver::BindSend(const std::string& channel,
++                                       const std::string& args_json) {
++  EnsureHostBound();
++  if (host_.is_bound()) {
++    host_->Send(channel, args_json);
++  }
++}
++
++void EchoRenderFrameObserver::BindSetDispatcher(v8::Local<v8::Function> fn) {
++  if (isolate_) {
++    js_dispatcher_.Reset(isolate_, fn);
++  }
++}
++
++void EchoRenderFrameObserver::OnMessage(const std::string& channel,
++                                        const std::string& args_json) {
++  if (!isolate_ || main_context_.IsEmpty() || js_dispatcher_.IsEmpty()) {
++    return;
++  }
++  v8::Isolate::Scope isolate_scope(isolate_);
++  v8::HandleScope hs(isolate_);
++  v8::Local<v8::Context> ctx = main_context_.Get(isolate_);
++  v8::Context::Scope cs(ctx);
++  v8::MicrotasksScope microtasks(ctx, v8::MicrotasksScope::kRunMicrotasks);
++  v8::Local<v8::Function> fn = js_dispatcher_.Get(isolate_);
++  v8::Local<v8::Value> argv[2] = {StdToV8String(isolate_, channel),
++                                  StdToV8String(isolate_, args_json)};
++  std::ignore = fn->Call(ctx, ctx->Global(), 2, argv);
++}
++
++}  // namespace echo
+diff --git a/echo_shell/renderer/echo_render_frame_observer.h b/echo_shell/renderer/echo_render_frame_observer.h
+new file mode 100644
+index 0000000000..bf03297bda
+--- /dev/null
++++ b/echo_shell/renderer/echo_render_frame_observer.h
+@@ -0,0 +1,66 @@
++// Copyright 2026 Echo Shell Authors
++// Use of this source code is governed by a BSD-style license.
++
++#ifndef ECHO_SHELL_RENDERER_ECHO_RENDER_FRAME_OBSERVER_H_
++#define ECHO_SHELL_RENDERER_ECHO_RENDER_FRAME_OBSERVER_H_
++
++#include <string>
++
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "content/public/renderer/render_frame_observer.h"
++#include "echo_shell/common/echo_ipc.mojom.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "mojo/public/cpp/bindings/remote.h"
++#include "v8/include/v8.h"
++
++namespace echo {
++
++// Injects a frozen, Mojo + Gin backed `window.echoIPC` / `window.ipcRenderer`
++// bridge into trusted origins (app://, echo://, file://, localhost).
++class EchoRenderFrameObserver : public content::RenderFrameObserver,
++                                public mojom::EchoFrameClient {
++ public:
++  explicit EchoRenderFrameObserver(content::RenderFrame* render_frame);
++  ~EchoRenderFrameObserver() override;
++
++  EchoRenderFrameObserver(const EchoRenderFrameObserver&) = delete;
++  EchoRenderFrameObserver& operator=(const EchoRenderFrameObserver&) = delete;
++
++  // content::RenderFrameObserver:
++  void OnDestruct() override;
++  void DidCreateScriptContext(v8::Local<v8::Context> context,
++                              int32_t world_id) override;
++  void WillReleaseScriptContext(v8::Local<v8::Context> context,
++                                int32_t world_id) override;
++
++  // mojom::EchoFrameClient:
++  void OnMessage(const std::string& channel,
++                 const std::string& args_json) override;
++
++ private:
++  void EnsureHostBound();
++  void InstallBridge(v8::Local<v8::Context> context);
++
++  static v8::Local<v8::Value> StaticBindInvoke(
++      base::WeakPtr<EchoRenderFrameObserver> self,
++      const std::string& channel,
++      const std::string& args_json);
++  v8::Local<v8::Value> BindInvoke(const std::string& channel,
++                                  const std::string& args_json);
++  void BindSend(const std::string& channel, const std::string& args_json);
++  void BindSetDispatcher(v8::Local<v8::Function> fn);
++
++  mojo::Remote<mojom::EchoFrameHost> host_;
++  mojo::Receiver<mojom::EchoFrameClient> client_receiver_{this};
++
++  raw_ptr<v8::Isolate> isolate_ = nullptr;
++  v8::Global<v8::Context> main_context_;
++  v8::Global<v8::Function> js_dispatcher_;
++
++  base::WeakPtrFactory<EchoRenderFrameObserver> weak_factory_{this};
++};
++
++}  // namespace echo
++
++#endif  // ECHO_SHELL_RENDERER_ECHO_RENDER_FRAME_OBSERVER_H_

@@ -1,0 +1,11 @@
+{
+  "name": "@echo-chromium/sdk",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Electron-compatible Node.js SDK powered by native Chromium 159 echo_shell.exe",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,6 @@
+# Windows x64 Release 对照组（未裁剪）
+# 用于生成 out/Baseline，与 out/Lean 对比 mini_installer.exe 体积、内存及启动耗时。
+is_debug = false
+is_component_build = false
+symbol_level = 0
+target_cpu = "x64"

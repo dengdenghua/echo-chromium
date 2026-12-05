@@ -1,0 +1,10 @@
+{
+  "name": "@echo-chromium/ego-cli",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Native Windows Named Pipe CLI bridge between Chromium 159 //chrome/browser/ego and MIT ego-browser SDK",
+  "bin": {
+    "ego-browser": "./ego-browser.mjs"
+  },
+  "license": "MIT"
+}

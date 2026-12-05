@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>Echo Desktop App (Chromium 159 Native)</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; font-family: "Segoe UI", system-ui, sans-serif; }
+    body {
+      margin: 0; background: #0f172a; color: #e2e8f0;
+      display: flex; flex-direction: column; min-height: 100vh;
+    }
+    .titlebar {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 16px; background: #1e293b; border-bottom: 1px solid #334155;
+      user-select: none;
+    }
+    .brand { font-weight: 700; font-size: 14px; color: #38bdf8; }
+    .win-btns button {
+      margin-left: 6px; padding: 4px 10px; border-radius: 6px;
+      border: 1px solid #475569; background: #0f172a; color: #e2e8f0; cursor: pointer;
+    }
+    .win-btns button:hover { background: #334155; }
+    main { padding: 24px; max-width: 820px; width: 100%; margin: 0 auto; }
+    .card {
+      background: #1e293b; border: 1px solid #334155; border-radius: 12px;
+      padding: 18px; margin-bottom: 16px;
+    }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+    button.primary {
+      background: #0284c7; border: none; color: #fff; padding: 8px 14px;
+      border-radius: 8px; cursor: pointer; font-weight: 600;
+    }
+    button.primary:hover { background: #0369a1; }
+    pre {
+      background: #020617; color: #38bdf8; padding: 12px; border-radius: 8px;
+      overflow-x: auto; font-size: 13px; margin: 10px 0 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="titlebar">
+    <div class="brand">Echo Shell · Native Chromium 159 Desktop Runtime</div>
+    <div class="win-btns">
+      <button onclick="echoIPC.minimize()">_</button>
+      <button onclick="echoIPC.maximize()">[]</button>
+      <button onclick="echoIPC.close()">X</button>
+    </div>
+  </div>
+  <main>
+    <div class="card">
+      <h2 style="margin:0 0 8px;">Electron-style Native Mojo Bridge</h2>
+      <div>Loaded via custom <code>app://app/index.html</code> protocol (zero HTTP port).</div>
+      <div class="row">
+        <button class="primary" id="btnVersion">Get Kernel Version</button>
+        <button class="primary" id="btnSysInfo">Invoke Main Process (OS Info)</button>
+        <button class="primary" id="btnOpenFile">Native Open File Dialog</button>
+      </div>
+      <pre id="output">Ready.</pre>
+    </div>
+    <div class="card">
+      <h3 style="margin:0 0 8px;">Main → Renderer Push Events</h3>
+      <pre id="pushLog">Waiting for main-process events...</pre>
+    </div>
+  </main>
+  <script>
+    const out = document.getElementById("output");
+    const pushLog = document.getElementById("pushLog");
+
+    document.getElementById("btnVersion").onclick = async () => {
+      const v = await echoIPC.getVersion();
+      out.textContent = JSON.stringify(v, null, 2);
+    };
+    document.getElementById("btnSysInfo").onclick = async () => {
+      const info = await ipcRenderer.invoke("system:info", { from: "app://app" });
+      out.textContent = JSON.stringify(info, null, 2);
+    };
+    document.getElementById("btnOpenFile").onclick = async () => {
+      const res = await ipcRenderer.invoke("dialog:open");
+      out.textContent = JSON.stringify(res, null, 2);
+    };
+
+    ipcRenderer.on("main:tick", (_event, payload) => {
+      pushLog.textContent = JSON.stringify(payload, null, 2);
+    });
+  </script>
+</body>
+</html>

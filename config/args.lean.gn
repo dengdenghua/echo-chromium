@@ -1,0 +1,62 @@
+# Windows x64 Release 裁剪配置（out/Lean）
+# 目标：先瘦身 Chromium 159 底座，再复用 ego (lite) 能力（Spaces 隔离 / Chrome 登录态与扩展导入 / CDP+JS 自动化）
+# 使用方式：先用 args.baseline.gn 跑通 out/Baseline，再按 Batch 1 -> Batch 2 -> Batch 3 逐批取消注释验证。
+
+is_debug = false
+is_official_build = true
+chrome_pgo_phase = 0
+optimize_for_size = true
+is_component_build = false
+symbol_level = 0
+target_cpu = "x64"
+
+# ==============================================================================
+# Batch 1：首批低风险、高收益裁剪（已验证通过）
+# ==============================================================================
+enable_print_preview = false
+enable_pdf_save_to_drive = false
+enable_pdf_ink2 = false
+pdf_enable_xfa = false
+enable_openxr = false
+enable_vr = false
+webnn_use_tflite = false
+webnn_use_litert = false
+webnn_install_runtime_in_chrome_installer = false
+
+# ==============================================================================
+# Batch 2：上游内置 AI / 端侧模型栈 + 安装包体积精简
+# ==============================================================================
+enable_compose = false
+use_on_device_model_service = false
+translate_genders = false
+dawn_use_built_dxc = false
+# 注：以下 4 项在 Chromium 159 桌面端存在硬断言或跨多处 WebUI 缺少 #if 守卫（且翻译模型按需下载不进安装包），暂不强裁
+# enable_on_device_translation = false
+# build_with_model_execution = false
+# enable_lens_desktop = false
+# enable_screen_ai_service = false
+
+# ==============================================================================
+# Batch 3：进阶清理（仅裁旧式 Chrome Apps / 语音服务 / 监护 / 企业 DLP / mDNS，保留现代扩展系统）
+# ==============================================================================
+# enable_platform_apps = false
+# enable_hosted_apps = false
+# enable_speech_service = false
+# enable_supervised_users = false
+# enterprise_cloud_content_analysis = false
+# enterprise_local_content_analysis = false
+# enterprise_data_controls = false
+# enterprise_watermark = false
+# enterprise_screenshot_protection = false
+# enable_mdns = false
+# safe_browsing_use_unrar = false
+# pdf_enable_v8 = false
+
+# ==============================================================================
+# 按产品场景二选一（默认注释）
+# ==============================================================================
+# 关闭最后窗口后彻底退出进程；若需像 ego (lite) 一样在无窗口时后台跑 Agent，请保持注释（默认 true）
+# enable_background_mode = false
+
+# 日常主力浏览器播放 H.264/AAC/MP4 网页视频时，按许可合规评估是否开启
+# proprietary_codecs = true

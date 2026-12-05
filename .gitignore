@@ -1,0 +1,27 @@
+# Chromium checkout & toolchain (fetched separately, never committed)
+src/
+depot_tools/
+vendor/
+.gclient
+.gclient_entries
+.cipd/
+
+# Build & release artifacts
+dist/
+out/
+*.exe
+*.dll
+*.pdb
+*.pak
+*.7z
+*.zip
+
+# Node.js
+node_modules/
+npm-debug.log*
+
+# Local runtime state & logs
+.ego-data/
+*.log
+.DS_Store
+Thumbs.db
