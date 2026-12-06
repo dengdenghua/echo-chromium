@@ -1163,7 +1163,7 @@ new file mode 100644
 index 0000000000..585d34afaf
 --- /dev/null
 +++ b/echo_shell/browser/echo_content_browser_client.cc
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,207 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
@@ -1358,13 +1358,25 @@ index 0000000000..585d34afaf
 +  map->Add<mojom::EchoFrameHost>(&BindEchoFrameHost);
 +}
 +
++void EchoContentBrowserClient::AppendExtraCommandLineSwitches(
++    base::CommandLine* command_line,
++    int child_process_id) {
++  const base::CommandLine* browser_cmd = base::CommandLine::ForCurrentProcess();
++  if (command_line && browser_cmd &&
++      browser_cmd->HasSwitch(switches::kAllowDevOrigin)) {
++    command_line->AppendSwitchASCII(
++        switches::kAllowDevOrigin,
++        browser_cmd->GetSwitchValueASCII(switches::kAllowDevOrigin));
++  }
++}
++
 +}  // namespace echo
 diff --git a/echo_shell/browser/echo_content_browser_client.h b/echo_shell/browser/echo_content_browser_client.h
 new file mode 100644
 index 0000000000..b6e16bba92
 --- /dev/null
 +++ b/echo_shell/browser/echo_content_browser_client.h
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,68 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
@@ -1378,6 +1390,10 @@ index 0000000000..b6e16bba92
 +
 +#include "base/memory/raw_ptr.h"
 +#include "content/public/browser/content_browser_client.h"
++
++namespace base {
++class CommandLine;
++}  // namespace base
 +
 +namespace echo {
 +
@@ -1418,6 +1434,8 @@ index 0000000000..b6e16bba92
 +  void RegisterBrowserInterfaceBindersForFrame(
 +      content::RenderFrameHost* render_frame_host,
 +      mojo::BinderMapWithContext<content::RenderFrameHost*>* map) override;
++  void AppendExtraCommandLineSwitches(base::CommandLine* command_line,
++                                      int child_process_id) override;
 +
 + private:
 +  raw_ptr<EchoBrowserMainParts, DanglingUntriaged> browser_main_parts_ =
