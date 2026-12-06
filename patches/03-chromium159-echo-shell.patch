@@ -756,7 +756,7 @@ new file mode 100644
 index 0000000000..1930a0d8fb
 --- /dev/null
 +++ b/echo_shell/browser/echo_browser_window.cc
-@@ -0,0 +1,265 @@
+@@ -0,0 +1,276 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
@@ -796,13 +796,14 @@ index 0000000000..1930a0d8fb
 +  web_contents_->SetDelegate(this);
 +  content::WebContentsObserver::Observe(web_contents_.get());
 +
++  const SkColor effective_bg =
++      options.transparent ? SK_ColorTRANSPARENT : options.background_color;
 +  views::WebContentsSetBackgroundColor::CreateForWebContentsWithColor(
-+      web_contents_.get(), options.background_color);
++      web_contents_.get(), effective_bg);
 +
 +  auto root_view = std::make_unique<views::View>();
 +  root_view->SetLayoutManager(std::make_unique<views::FillLayout>());
-+  root_view->SetBackground(
-+      views::CreateSolidBackground(options.background_color));
++  root_view->SetBackground(views::CreateSolidBackground(effective_bg));
 +
 +  auto web_view = std::make_unique<views::WebView>(browser_context);
 +  web_view->SetWebContents(web_contents_.get());
@@ -818,12 +819,16 @@ index 0000000000..1930a0d8fb
 +  widget_delegate_->SetShowTitle(options.frame);
 +
 +  widget_ = std::make_unique<views::Widget>();
++  const bool use_frameless = !options.frame || options.transparent;
 +  views::Widget::InitParams params(
 +      views::Widget::InitParams::CLIENT_OWNS_WIDGET,
-+      options.frame ? views::Widget::InitParams::TYPE_WINDOW
-+                    : views::Widget::InitParams::TYPE_WINDOW_FRAMELESS);
++      use_frameless ? views::Widget::InitParams::TYPE_WINDOW_FRAMELESS
++                    : views::Widget::InitParams::TYPE_WINDOW);
 +  params.delegate = widget_delegate_.get();
-+  params.remove_standard_frame = !options.frame;
++  params.remove_standard_frame = use_frameless;
++  params.opacity = options.transparent
++                       ? views::Widget::InitParams::WindowOpacity::kTranslucent
++                       : views::Widget::InitParams::WindowOpacity::kOpaque;
 +  params.z_order = options.always_on_top ? ui::ZOrderLevel::kFloatingWindow
 +                                         : ui::ZOrderLevel::kNormal;
 +
@@ -832,6 +837,12 @@ index 0000000000..1930a0d8fb
 +  params.bounds = gfx::Rect(x, y, options.width, options.height);
 +
 +  widget_->Init(std::move(params));
++  if (options.skip_taskbar) {
++    if (HWND hwnd = GetHwnd()) {
++      LONG_PTR ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
++      SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_TOOLWINDOW);
++    }
++  }
 +  widget_->AddObserver(this);
 +
 +  if (options.show) {
@@ -1027,7 +1038,7 @@ new file mode 100644
 index 0000000000..341ec63904
 --- /dev/null
 +++ b/echo_shell/browser/echo_browser_window.h
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,119 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
@@ -1071,6 +1082,8 @@ index 0000000000..341ec63904
 +  bool frame = true;
 +  bool resizable = true;
 +  bool always_on_top = false;
++  bool transparent = false;
++  bool skip_taskbar = false;
 +  bool show = true;
 +  SkColor background_color = SkColorSetRGB(0x11, 0x18, 0x27);
 +};
@@ -1150,7 +1163,7 @@ new file mode 100644
 index 0000000000..a6e5b93554
 --- /dev/null
 +++ b/echo_shell/browser/echo_content_browser_client.cc
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,195 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
@@ -1158,7 +1171,10 @@ index 0000000000..a6e5b93554
 +
 +#include <utility>
 +
++#include "base/command_line.h"
 +#include "base/containers/fixed_flat_set.h"
++#include "base/strings/string_split.h"
++#include "base/strings/string_util.h"
 +#include "base/files/file_path.h"
 +#include "components/version_info/version_info.h"
 +#include "content/public/browser/browser_context.h"
@@ -1179,17 +1195,63 @@ index 0000000000..a6e5b93554
 +
 +namespace {
 +
++std::string TrimTrailingSlashes(std::string_view value) {
++  std::string out(value);
++  while (!out.empty() && out.back() == '/') {
++    out.pop_back();
++  }
++  return out;
++}
++
 +bool IsTrustedBridgeOrigin(const GURL& url) {
 +  if (!url.is_valid()) {
 +    return false;
 +  }
 +  if (url.SchemeIs(switches::kAppScheme) ||
-+      url.SchemeIs(switches::kEchoScheme) || url.SchemeIsFile()) {
++      url.SchemeIs(switches::kEchoScheme)) {
 +    return true;
 +  }
-+  if (url.SchemeIsHTTPOrHTTPS() &&
-+      (url.host() == "localhost" || url.host() == "127.0.0.1")) {
-+    return true;
++
++  const base::CommandLine* cmd = base::CommandLine::ForCurrentProcess();
++  if (!cmd || !cmd->HasSwitch(switches::kAllowDevOrigin)) {
++    return false;
++  }
++
++  const std::string raw_origins =
++      cmd->GetSwitchValueASCII(switches::kAllowDevOrigin);
++  if (raw_origins.empty()) {
++    return false;
++  }
++
++  const bool is_loopback_http =
++      url.SchemeIsHTTPOrHTTPS() &&
++      (url.host() == "localhost" || url.host() == "127.0.0.1");
++  const std::string origin_spec =
++      TrimTrailingSlashes(url.DeprecatedGetOriginAsURL().spec());
++
++  for (std::string_view token : base::SplitStringPiece(
++           raw_origins, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
++    if (token == "*") {
++      if (is_loopback_http || url.SchemeIsFile()) {
++        return true;
++      }
++      continue;
++    }
++    if (base::EqualsCaseInsensitiveASCII(token, "localhost")) {
++      if (is_loopback_http) {
++        return true;
++      }
++      continue;
++    }
++    if (base::EqualsCaseInsensitiveASCII(token, "file")) {
++      if (url.SchemeIsFile()) {
++        return true;
++      }
++      continue;
++    }
++    if (TrimTrailingSlashes(token) == origin_spec) {
++      return true;
++    }
 +  }
 +  return false;
 +}
@@ -1370,13 +1432,14 @@ new file mode 100644
 index 0000000000..da842c2959
 --- /dev/null
 +++ b/echo_shell/browser/echo_ipc_server.cc
-@@ -0,0 +1,285 @@
+@@ -0,0 +1,328 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
 +#include "echo_shell/browser/echo_ipc_server.h"
 +
 +#include <windows.h>
++#include <sddl.h>
 +
 +#include <thread>
 +#include <utility>
@@ -1389,6 +1452,34 @@ index 0000000000..da842c2959
 +#include "base/strings/utf_string_conversions.h"
 +
 +namespace echo {
++
++namespace {
++
++bool CreateCurrentUserPipeSecurityDescriptor(PSECURITY_DESCRIPTOR* out_sd) {
++  *out_sd = nullptr;
++  DWORD needed = 0;
++  GetTokenInformation(GetCurrentProcessToken(), TokenUser, nullptr, 0, &needed);
++  if (needed == 0) {
++    return false;
++  }
++  std::vector<uint8_t> buffer(needed);
++  if (!GetTokenInformation(GetCurrentProcessToken(), TokenUser, buffer.data(),
++                           needed, &needed)) {
++    return false;
++  }
++  const auto* token_user = reinterpret_cast<const TOKEN_USER*>(buffer.data());
++  LPWSTR sid_string = nullptr;
++  if (!ConvertSidToStringSidW(token_user->User.Sid, &sid_string) ||
++      !sid_string) {
++    return false;
++  }
++  std::wstring sddl = L"D:P(A;;GA;;;" + std::wstring(sid_string) + L")";
++  LocalFree(sid_string);
++  return ConvertStringSecurityDescriptorToSecurityDescriptorW(
++             sddl.c_str(), SDDL_REVISION_1, out_sd, nullptr) != FALSE;
++}
++
++}  // namespace
 +
 +struct EchoIpcServer::ClientConn {
 +  HANDLE pipe = INVALID_HANDLE_VALUE;
@@ -1507,15 +1598,29 @@ index 0000000000..da842c2959
 +void EchoIpcServer::AcceptLoop() {
 +  std::wstring wide_pipe = base::UTF8ToWide(pipe_name_);
 +  while (!stop_requested_.load()) {
++    PSECURITY_DESCRIPTOR sd = nullptr;
++    SECURITY_ATTRIBUTES sa = {};
++    SECURITY_ATTRIBUTES* sa_ptr = nullptr;
++    if (CreateCurrentUserPipeSecurityDescriptor(&sd) && sd != nullptr) {
++      sa.nLength = sizeof(SECURITY_ATTRIBUTES);
++      sa.lpSecurityDescriptor = sd;
++      sa.bInheritHandle = FALSE;
++      sa_ptr = &sa;
++    }
++
 +    HANDLE pipe = CreateNamedPipeW(
 +        wide_pipe.c_str(),
 +        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
-+        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-+        PIPE_UNLIMITED_INSTANCES,
++        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT |
++            PIPE_REJECT_REMOTE_CLIENTS,
++        4,
 +        1024 * 1024,
 +        1024 * 1024,
 +        0,
-+        nullptr);
++        sa_ptr);
++    if (sd != nullptr) {
++      LocalFree(sd);
++    }
 +    if (pipe == INVALID_HANDLE_VALUE) {
 +      Sleep(100);
 +      continue;
@@ -1739,7 +1844,7 @@ new file mode 100644
 index 0000000000..d22fcc8c12
 --- /dev/null
 +++ b/echo_shell/browser/echo_shell_manager.cc
-@@ -0,0 +1,684 @@
+@@ -0,0 +1,690 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
@@ -1883,6 +1988,12 @@ index 0000000000..d22fcc8c12
 +  }
 +  if (std::optional<bool> top = options.FindBool("alwaysOnTop")) {
 +    opts.always_on_top = *top;
++  }
++  if (std::optional<bool> transparent = options.FindBool("transparent")) {
++    opts.transparent = *transparent;
++  }
++  if (std::optional<bool> skip_taskbar = options.FindBool("skipTaskbar")) {
++    opts.skip_taskbar = *skip_taskbar;
 +  }
 +  if (std::optional<bool> show = options.FindBool("show")) {
 +    opts.show = *show;
@@ -3290,7 +3401,7 @@ new file mode 100644
 index 0000000000..9c771c2f05
 --- /dev/null
 +++ b/echo_shell/common/echo_switches.h
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,41 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
@@ -3322,6 +3433,9 @@ index 0000000000..9c771c2f05
 +// Custom scheme names registered as standard secure schemes.
 +inline constexpr char kAppScheme[] = "app";
 +inline constexpr char kEchoScheme[] = "echo";
++
++// Explicit comma-separated dev origins permitted to bind Mojo IPC (e.g. "localhost", "*", "file", or "http://127.0.0.1:5173").
++inline constexpr char kAllowDevOrigin[] = "allow-dev-origin";
 +
 +// Default Windows Named Pipe path.
 +inline constexpr char kDefaultPipeName[] = "\\\\.\\pipe\\echo-shell-ipc";
@@ -3391,7 +3505,7 @@ new file mode 100644
 index 0000000000..8716bff116
 --- /dev/null
 +++ b/echo_shell/renderer/echo_render_frame_observer.cc
-@@ -0,0 +1,297 @@
+@@ -0,0 +1,346 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
@@ -3399,7 +3513,10 @@ index 0000000000..8716bff116
 +
 +#include <utility>
 +
++#include "base/command_line.h"
 +#include "base/functional/bind.h"
++#include "base/strings/string_split.h"
++#include "base/strings/string_util.h"
 +#include "content/public/renderer/render_frame.h"
 +#include "echo_shell/common/echo_switches.h"
 +#include "gin/function_template.h"
@@ -3412,17 +3529,63 @@ index 0000000000..8716bff116
 +
 +namespace {
 +
++std::string TrimTrailingSlashes(std::string_view value) {
++  std::string out(value);
++  while (!out.empty() && out.back() == '/') {
++    out.pop_back();
++  }
++  return out;
++}
++
 +bool IsTrustedUrl(const GURL& url) {
 +  if (!url.is_valid()) {
 +    return false;
 +  }
 +  if (url.SchemeIs(switches::kAppScheme) ||
-+      url.SchemeIs(switches::kEchoScheme) || url.SchemeIsFile()) {
++      url.SchemeIs(switches::kEchoScheme)) {
 +    return true;
 +  }
-+  if (url.SchemeIsHTTPOrHTTPS() &&
-+      (url.host() == "localhost" || url.host() == "127.0.0.1")) {
-+    return true;
++
++  const base::CommandLine* cmd = base::CommandLine::ForCurrentProcess();
++  if (!cmd || !cmd->HasSwitch(switches::kAllowDevOrigin)) {
++    return false;
++  }
++
++  const std::string raw_origins =
++      cmd->GetSwitchValueASCII(switches::kAllowDevOrigin);
++  if (raw_origins.empty()) {
++    return false;
++  }
++
++  const bool is_loopback_http =
++      url.SchemeIsHTTPOrHTTPS() &&
++      (url.host() == "localhost" || url.host() == "127.0.0.1");
++  const std::string origin_spec =
++      TrimTrailingSlashes(url.DeprecatedGetOriginAsURL().spec());
++
++  for (std::string_view token : base::SplitStringPiece(
++           raw_origins, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
++    if (token == "*") {
++      if (is_loopback_http || url.SchemeIsFile()) {
++        return true;
++      }
++      continue;
++    }
++    if (base::EqualsCaseInsensitiveASCII(token, "localhost")) {
++      if (is_loopback_http) {
++        return true;
++      }
++      continue;
++    }
++    if (base::EqualsCaseInsensitiveASCII(token, "file")) {
++      if (url.SchemeIsFile()) {
++        return true;
++      }
++      continue;
++    }
++    if (TrimTrailingSlashes(token) == origin_spec) {
++      return true;
++    }
 +  }
 +  return false;
 +}

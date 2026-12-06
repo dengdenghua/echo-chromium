@@ -1,6 +1,7 @@
-﻿// Echo Runtime 鈥?Electron-compatible Node.js SDK powered by our native
-// Chromium 159 //content + Views + Mojo executable (echo_shell.exe).
+// Echo Runtime — Electron-compatible Node.js SDK powered by our native
+// Chromium 159 //content + Views + Mojo executable (echo_shell / echo_shell.exe).
 import net from "node:net";
+import os from "node:os";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
@@ -10,10 +11,29 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, "..", "..");
+const IS_WIN = process.platform === "win32";
 
 export const DEFAULT_ECHO_EXE =
   process.env.ECHO_SHELL_EXE ||
-  path.join(ROOT_DIR, "src", "out", "Lean", "echo_shell.exe");
+  path.join(
+    ROOT_DIR,
+    "src",
+    "out",
+    "Lean",
+    IS_WIN ? "echo_shell.exe" : "echo_shell",
+  );
+
+export function defaultPipeName() {
+  if (process.env.ECHO_SHELL_PIPE_NAME) {
+    return process.env.ECHO_SHELL_PIPE_NAME;
+  }
+  const suffix = `echo-shell-${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
+  if (IS_WIN) {
+    return `\\\\.\\pipe\\${suffix}`;
+  }
+  const baseDir = process.env.XDG_RUNTIME_DIR || os.tmpdir();
+  return path.join(baseDir, `${suffix}.sock`);
+}
 
 class EchoRuntimeClient extends EventEmitter {
   constructor() {
@@ -34,10 +54,10 @@ class EchoRuntimeClient extends EventEmitter {
 
   async ensureStarted({
     exePath = DEFAULT_ECHO_EXE,
-    pipeName = process.env.ECHO_SHELL_PIPE_NAME ||
-      `\\\\.\\pipe\\echo-shell-${process.pid}-${crypto.randomBytes(4).toString("hex")}`,
+    pipeName = defaultPipeName(),
     userDataDir = process.env.ECHO_USER_DATA_DIR || "",
     appRoot = "",
+    allowDevOrigin = process.env.ECHO_ALLOW_DEV_ORIGIN || "",
     launchTimeoutMs = 20000,
   } = {}) {
     if (this.readyPromise) return this.readyPromise;
@@ -46,22 +66,35 @@ class EchoRuntimeClient extends EventEmitter {
       pipeName,
       userDataDir,
       appRoot,
+      allowDevOrigin,
       launchTimeoutMs,
     });
     return this.readyPromise;
   }
 
-  async _start({ exePath, pipeName, userDataDir, appRoot, launchTimeoutMs }) {
+  async _start({
+    exePath,
+    pipeName,
+    userDataDir,
+    appRoot,
+    allowDevOrigin,
+    launchTimeoutMs,
+  }) {
     this.pipeName = pipeName;
     if (!fs.existsSync(exePath)) {
-      throw new Error(`echo_shell.exe not found at: ${exePath}`);
+      throw new Error(`echo_shell binary not found at: ${exePath}`);
     }
 
     const args = [`--echo-pipe=${pipeName}`];
     if (userDataDir) args.push(`--user-data-dir=${userDataDir}`);
     if (appRoot) args.push(`--app-root=${appRoot}`);
+    if (allowDevOrigin) args.push(`--allow-dev-origin=${allowDevOrigin}`);
 
-    this.child = spawn(exePath, args, {
+    const useCmdShim = IS_WIN && /\.(cmd|bat)$/i.test(exePath);
+    const spawnCmd = useCmdShim ? process.env.ComSpec || "cmd.exe" : exePath;
+    const spawnArgs = useCmdShim ? ["/c", exePath, ...args] : args;
+
+    this.child = spawn(spawnCmd, spawnArgs, {
       stdio: "ignore",
       windowsHide: false,
       env: { ...process.env, ECHO_SHELL_PIPE_NAME: pipeName },

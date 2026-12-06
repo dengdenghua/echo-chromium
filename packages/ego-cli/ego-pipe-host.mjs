@@ -1,5 +1,6 @@
-﻿// Native Windows Named Pipe bridge to Chromium 159 //chrome/browser/ego.
+// Native IPC bridge (Windows Named Pipe / POSIX Unix Socket) to Chromium 159 //chrome/browser/ego.
 import net from "node:net";
+import os from "node:os";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,13 +8,20 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, "..", "..");
+const IS_WIN = process.platform === "win32";
 
 export const DEFAULT_PIPE_NAME =
-  process.env.EGO_BROWSER_PIPE_NAME || "\\\\.\\pipe\\ego-browser-ipc";
+  process.env.EGO_BROWSER_PIPE_NAME ||
+  (IS_WIN
+    ? "\\\\.\\pipe\\ego-browser-ipc"
+    : path.join(
+        process.env.XDG_RUNTIME_DIR || os.tmpdir(),
+        "ego-browser-ipc.sock",
+      ));
 
 export const DEFAULT_CHROME_EXE =
   process.env.EGO_CHROME_EXE ||
-  path.join(ROOT_DIR, "src", "out", "Lean", "chrome.exe");
+  path.join(ROOT_DIR, "src", "out", "Lean", IS_WIN ? "chrome.exe" : "chrome");
 
 export const DEFAULT_USER_DATA_DIR =
   process.env.EGO_USER_DATA_DIR ||

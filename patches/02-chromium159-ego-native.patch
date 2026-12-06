@@ -694,7 +694,7 @@ new file mode 100644
 index 0000000000..d1b6aee86e
 --- /dev/null
 +++ b/chrome/browser/ego/ego_ipc_server.cc
-@@ -0,0 +1,319 @@
+@@ -0,0 +1,360 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -716,6 +716,7 @@ index 0000000000..d1b6aee86e
 +
 +#if BUILDFLAG(IS_WIN)
 +#include <windows.h>
++#include <sddl.h>
 +#endif
 +
 +namespace ego {
@@ -724,6 +725,32 @@ index 0000000000..d1b6aee86e
 +
 +constexpr char kDefaultPipeName[] = R"(\\.\pipe\ego-browser-ipc)";
 +constexpr size_t kPipeBufferSize = 1024 * 1024;  // 1 MiB for screenshots/DOM
++
++#if BUILDFLAG(IS_WIN)
++bool CreateCurrentUserPipeSecurityDescriptor(PSECURITY_DESCRIPTOR* out_sd) {
++  *out_sd = nullptr;
++  DWORD needed = 0;
++  GetTokenInformation(GetCurrentProcessToken(), TokenUser, nullptr, 0, &needed);
++  if (needed == 0) {
++    return false;
++  }
++  std::vector<uint8_t> buffer(needed);
++  if (!GetTokenInformation(GetCurrentProcessToken(), TokenUser, buffer.data(),
++                           needed, &needed)) {
++    return false;
++  }
++  const auto* token_user = reinterpret_cast<const TOKEN_USER*>(buffer.data());
++  LPWSTR sid_string = nullptr;
++  if (!ConvertSidToStringSidW(token_user->User.Sid, &sid_string) ||
++      !sid_string) {
++    return false;
++  }
++  std::wstring sddl = L"D:P(A;;GA;;;" + std::wstring(sid_string) + L")";
++  LocalFree(sid_string);
++  return ConvertStringSecurityDescriptorToSecurityDescriptorW(
++             sddl.c_str(), SDDL_REVISION_1, out_sd, nullptr) != FALSE;
++}
++#endif
 +
 +}  // namespace
 +
@@ -874,15 +901,29 @@ index 0000000000..d1b6aee86e
 +      }
 +    }
 +
++    PSECURITY_DESCRIPTOR sd = nullptr;
++    SECURITY_ATTRIBUTES sa = {};
++    SECURITY_ATTRIBUTES* sa_ptr = nullptr;
++    if (CreateCurrentUserPipeSecurityDescriptor(&sd) && sd != nullptr) {
++      sa.nLength = sizeof(SECURITY_ATTRIBUTES);
++      sa.lpSecurityDescriptor = sd;
++      sa.bInheritHandle = FALSE;
++      sa_ptr = &sa;
++    }
++
 +    HANDLE pipe = CreateNamedPipeW(
 +        wide_pipe.c_str(),
 +        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
-+        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-+        PIPE_UNLIMITED_INSTANCES,
++        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT |
++            PIPE_REJECT_REMOTE_CLIENTS,
++        16,
 +        static_cast<DWORD>(kPipeBufferSize),
 +        static_cast<DWORD>(kPipeBufferSize),
 +        0,
-+        nullptr);
++        sa_ptr);
++    if (sd != nullptr) {
++      LocalFree(sd);
++    }
 +    if (pipe == INVALID_HANDLE_VALUE) {
 +      LOG(WARNING) << "EgoIpcServer: CreateNamedPipeW failed: "
 +                   << GetLastError();
