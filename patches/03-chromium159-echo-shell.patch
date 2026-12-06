@@ -128,7 +128,6 @@ index 0000000000..991731c49b
 +    ":echo_shell_lib",
 +    ":pak",
 +    "//base",
-+    "//build/win:default_exe_manifest",
 +    "//content/public/app",
 +    "//sandbox",
 +  ]
@@ -142,6 +141,7 @@ index 0000000000..991731c49b
 +  ]
 +
 +  if (is_win) {
++    deps += [ "//build/win:default_exe_manifest" ]
 +    configs -= [ "//build/config/win:console" ]
 +    configs += [ "//build/config/win:windowed" ]
 +    configs += [ "//build/config/win:delayloads" ]
@@ -153,20 +153,23 @@ new file mode 100644
 index 0000000000..4b51ee938a
 --- /dev/null
 +++ b/echo_shell/app/echo_main.cc
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,41 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
-+#include <windows.h>
-+
 +#include <utility>
++
++#include "build/build_config.h"
++#include "content/public/app/content_main.h"
++#include "echo_shell/app/echo_main_delegate.h"
++
++#if BUILDFLAG(IS_WIN)
++#include <windows.h>
 +
 +#include "base/command_line.h"
 +#include "base/win/dark_mode_support.h"
 +#include "base/win/win_util.h"
-+#include "content/public/app/content_main.h"
 +#include "content/public/app/sandbox_helper_win.h"
-+#include "echo_shell/app/echo_main_delegate.h"
 +#include "sandbox/win/src/sandbox_types.h"
 +
 +int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, wchar_t*, int) {
@@ -183,6 +186,15 @@ index 0000000000..4b51ee938a
 +  params.sandbox_info = &sandbox_info;
 +  return content::ContentMain(std::move(params));
 +}
++#else
++int main(int argc, const char** argv) {
++  echo::EchoMainDelegate delegate;
++  content::ContentMainParams params(&delegate);
++  params.argc = argc;
++  params.argv = argv;
++  return content::ContentMain(std::move(params));
++}
++#endif
 diff --git a/echo_shell/app/echo_main_delegate.cc b/echo_shell/app/echo_main_delegate.cc
 new file mode 100644
 index 0000000000..473df044d1
@@ -512,7 +524,7 @@ new file mode 100644
 index 0000000000..fda8bef747
 --- /dev/null
 +++ b/echo_shell/browser/echo_browser_main_parts.cc
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,194 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
@@ -530,6 +542,7 @@ index 0000000000..fda8bef747
 +#include "base/run_loop.h"
 +#include "base/strings/string_number_conversions.h"
 +#include "base/values.h"
++#include "build/build_config.h"
 +#include "content/public/browser/render_frame_host.h"
 +#include "echo_shell/browser/echo_browser_context.h"
 +#include "echo_shell/browser/echo_shell_manager.h"
@@ -574,10 +587,23 @@ index 0000000000..fda8bef747
 +      return custom;
 +    }
 +  }
++#if BUILDFLAG(IS_WIN)
 +  base::FilePath local_app_data;
 +  if (base::PathService::Get(base::DIR_LOCAL_APP_DATA, &local_app_data)) {
 +    return local_app_data.AppendASCII("EchoShell").AppendASCII("User Data");
 +  }
++#elif BUILDFLAG(IS_POSIX)
++  auto env = base::Environment::Create();
++  if (auto xdg = env->GetVar("XDG_CONFIG_HOME");
++      xdg.has_value() && !xdg->empty()) {
++    return base::FilePath::FromUTF8Unsafe(*xdg).AppendASCII("echo-shell");
++  }
++  if (auto home = env->GetVar("HOME"); home.has_value() && !home->empty()) {
++    return base::FilePath::FromUTF8Unsafe(*home)
++        .AppendASCII(".config")
++        .AppendASCII("echo-shell");
++  }
++#endif
 +  base::FilePath exe_dir;
 +  base::PathService::Get(base::DIR_EXE, &exe_dir);
 +  return exe_dir.AppendASCII("echo_user_data");
@@ -596,7 +622,15 @@ index 0000000000..fda8bef747
 +      val.has_value() && !val->empty()) {
 +    return *val;
 +  }
++#if BUILDFLAG(IS_WIN)
 +  return switches::kDefaultPipeName;
++#else
++  if (auto xdg = env->GetVar("XDG_RUNTIME_DIR");
++      xdg.has_value() && !xdg->empty()) {
++    return *xdg + "/echo-shell-ipc.sock";
++  }
++  return "/tmp/echo-shell-ipc.sock";
++#endif
 +}
 +
 +}  // namespace
@@ -756,7 +790,7 @@ new file mode 100644
 index 0000000000..77c39ed850
 --- /dev/null
 +++ b/echo_shell/browser/echo_browser_window.cc
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,281 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
@@ -764,6 +798,7 @@ index 0000000000..77c39ed850
 +
 +#include <utility>
 +
++#include "build/build_config.h"
 +#include "base/files/file_path.h"
 +#include "base/strings/utf_string_conversions.h"
 +#include "content/public/browser/navigation_controller.h"
@@ -837,12 +872,14 @@ index 0000000000..77c39ed850
 +  params.bounds = gfx::Rect(x, y, options.width, options.height);
 +
 +  widget_->Init(std::move(params));
++#if BUILDFLAG(IS_WIN)
 +  if (options.skip_taskbar) {
 +    if (HWND hwnd = GetHwnd()) {
 +      LONG_PTR ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
 +      SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_TOOLWINDOW);
 +    }
 +  }
++#endif
 +  widget_->AddObserver(this);
 +
 +  if (options.show) {
@@ -862,6 +899,7 @@ index 0000000000..77c39ed850
 +  web_contents_.reset();
 +}
 +
++#if BUILDFLAG(IS_WIN)
 +HWND EchoBrowserWindow::GetHwnd() const {
 +  if (!widget_ || !widget_->GetNativeWindow()) {
 +    return nullptr;
@@ -869,6 +907,7 @@ index 0000000000..77c39ed850
 +  auto* host = widget_->GetNativeWindow()->GetHost();
 +  return host ? host->GetAcceleratedWidget() : nullptr;
 +}
++#endif
 +
 +void EchoBrowserWindow::LoadURL(const std::string& url) {
 +  if (!web_contents_) {
@@ -1038,14 +1077,18 @@ new file mode 100644
 index 0000000000..7d7967b683
 --- /dev/null
 +++ b/echo_shell/browser/echo_browser_window.h
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,125 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
 +#ifndef ECHO_SHELL_BROWSER_ECHO_BROWSER_WINDOW_H_
 +#define ECHO_SHELL_BROWSER_ECHO_BROWSER_WINDOW_H_
 +
++#include "build/build_config.h"
++
++#if BUILDFLAG(IS_WIN)
 +#include <windows.h>
++#endif
 +
 +#include <memory>
 +#include <optional>
@@ -1112,7 +1155,9 @@ index 0000000000..7d7967b683
 +  int id() const { return window_id_; }
 +  content::WebContents* web_contents() const { return web_contents_.get(); }
 +  views::Widget* widget() const { return widget_.get(); }
++#if BUILDFLAG(IS_WIN)
 +  HWND GetHwnd() const;
++#endif
 +
 +  void LoadURL(const std::string& url);
 +  void LoadFile(const std::string& file_path);
@@ -1163,7 +1208,7 @@ new file mode 100644
 index 0000000000..585d34afaf
 --- /dev/null
 +++ b/echo_shell/browser/echo_content_browser_client.cc
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,215 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
@@ -1172,6 +1217,7 @@ index 0000000000..585d34afaf
 +#include <utility>
 +
 +#include "base/command_line.h"
++#include "build/build_config.h"
 +#include "base/containers/fixed_flat_set.h"
 +#include "base/strings/string_split.h"
 +#include "base/strings/string_util.h"
@@ -1300,10 +1346,17 @@ index 0000000000..585d34afaf
 +}
 +
 +std::string EchoContentBrowserClient::GetUserAgent() {
-+  return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-+         "(KHTML, like Gecko) Chrome/" +
++#if BUILDFLAG(IS_WIN)
++  constexpr char kOsToken[] = "Windows NT 10.0; Win64; x64";
++#elif defined(ARCH_CPU_ARM64)
++  constexpr char kOsToken[] = "X11; Linux aarch64";
++#else
++  constexpr char kOsToken[] = "X11; Linux x86_64";
++#endif
++  return std::string("Mozilla/5.0 (") + kOsToken +
++         ") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" +
 +         std::string(version_info::GetVersionNumber()) +
-+         " EchoShell/0.1.0 Safari/537.36";
++         " EchoShell/0.2.1 Safari/537.36";
 +}
 +
 +void EchoContentBrowserClient::ConfigureNetworkContextParams(
@@ -1450,14 +1503,11 @@ new file mode 100644
 index 0000000000..cf29615c6f
 --- /dev/null
 +++ b/echo_shell/browser/echo_ipc_server.cc
-@@ -0,0 +1,321 @@
+@@ -0,0 +1,458 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
 +#include "echo_shell/browser/echo_ipc_server.h"
-+
-+#include <windows.h>
-+#include <sddl.h>
 +
 +#include <thread>
 +#include <utility>
@@ -1468,11 +1518,27 @@ index 0000000000..cf29615c6f
 +#include "base/json/json_writer.h"
 +#include "base/logging.h"
 +#include "base/strings/utf_string_conversions.h"
++#include "build/build_config.h"
++
++#if BUILDFLAG(IS_WIN)
++#include <windows.h>
++#include <sddl.h>
++
 +#include "base/win/access_token.h"
++#elif BUILDFLAG(IS_POSIX)
++#include <errno.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/un.h>
++#include <unistd.h>
++#include <cstring>
++#endif
 +
 +namespace echo {
 +
 +namespace {
++
++#if BUILDFLAG(IS_WIN)
 +
 +bool CreateCurrentUserPipeSecurityDescriptor(PSECURITY_DESCRIPTOR* out_sd) {
 +  *out_sd = nullptr;
@@ -1489,11 +1555,16 @@ index 0000000000..cf29615c6f
 +  return ConvertStringSecurityDescriptorToSecurityDescriptorW(
 +             sddl.c_str(), SDDL_REVISION_1, out_sd, nullptr) != FALSE;
 +}
++#endif
 +
 +}  // namespace
 +
 +struct EchoIpcServer::ClientConn {
++#if BUILDFLAG(IS_WIN)
 +  HANDLE pipe = INVALID_HANDLE_VALUE;
++#elif BUILDFLAG(IS_POSIX)
++  int fd = -1;
++#endif
 +  base::Lock write_lock;
 +  std::atomic<bool> closed{false};
 +
@@ -1502,12 +1573,20 @@ index 0000000000..cf29615c6f
 +  void Close() {
 +    bool expected = false;
 +    if (closed.compare_exchange_strong(expected, true)) {
++#if BUILDFLAG(IS_WIN)
 +      if (pipe != INVALID_HANDLE_VALUE) {
 +        CancelIoEx(pipe, nullptr);
 +        DisconnectNamedPipe(pipe);
 +        CloseHandle(pipe);
 +        pipe = INVALID_HANDLE_VALUE;
 +      }
++#elif BUILDFLAG(IS_POSIX)
++      if (fd >= 0) {
++        shutdown(fd, SHUT_RDWR);
++        close(fd);
++        fd = -1;
++      }
++#endif
 +    }
 +  }
 +};
@@ -1543,6 +1622,7 @@ index 0000000000..cf29615c6f
 +void EchoIpcServer::Stop() {
 +  stop_requested_.store(true);
 +
++#if BUILDFLAG(IS_WIN)
 +  // Wake up ConnectNamedPipe by briefly connecting a dummy client.
 +  std::wstring wide_pipe = base::UTF8ToWide(pipe_name_);
 +  HANDLE wake = CreateFileW(wide_pipe.c_str(), GENERIC_READ | GENERIC_WRITE, 0,
@@ -1550,6 +1630,18 @@ index 0000000000..cf29615c6f
 +  if (wake != INVALID_HANDLE_VALUE) {
 +    CloseHandle(wake);
 +  }
++#elif BUILDFLAG(IS_POSIX)
++  if (!pipe_name_.empty() && pipe_name_.size() < sizeof(sockaddr_un::sun_path)) {
++    int wake = socket(AF_UNIX, SOCK_STREAM, 0);
++    if (wake >= 0) {
++      sockaddr_un addr = {};
++      addr.sun_family = AF_UNIX;
++      std::strncpy(addr.sun_path, pipe_name_.c_str(), sizeof(addr.sun_path) - 1);
++      connect(wake, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
++      close(wake);
++    }
++  }
++#endif
 +
 +  {
 +    base::AutoLock lock(clients_lock_);
@@ -1563,6 +1655,16 @@ index 0000000000..cf29615c6f
 +    accept_thread_->Stop();
 +    accept_thread_.reset();
 +  }
++
++#if BUILDFLAG(IS_POSIX)
++  int fd = listen_fd_.exchange(-1);
++  if (fd >= 0) {
++    close(fd);
++  }
++  if (!pipe_name_.empty()) {
++    unlink(pipe_name_.c_str());
++  }
++#endif
 +}
 +
 +void EchoIpcServer::SendToClient(ClientId client_id,
@@ -1607,6 +1709,7 @@ index 0000000000..cf29615c6f
 +}
 +
 +void EchoIpcServer::AcceptLoop() {
++#if BUILDFLAG(IS_WIN)
 +  std::wstring wide_pipe = base::UTF8ToWide(pipe_name_);
 +  while (!stop_requested_.load()) {
 +    PSECURITY_DESCRIPTOR sd = nullptr;
@@ -1672,6 +1775,56 @@ index 0000000000..cf29615c6f
 +
 +    std::thread([this, id, conn]() { ReadLoop(id, conn); }).detach();
 +  }
++#elif BUILDFLAG(IS_POSIX)
++  if (pipe_name_.empty() || pipe_name_.size() >= sizeof(sockaddr_un::sun_path)) {
++    LOG(ERROR) << "EchoIpcServer: invalid Unix socket path: " << pipe_name_;
++    return;
++  }
++  unlink(pipe_name_.c_str());
++  int server_fd = socket(AF_UNIX, SOCK_STREAM, 0);
++  if (server_fd < 0) {
++    LOG(WARNING) << "EchoIpcServer: socket(AF_UNIX) failed: " << errno;
++    return;
++  }
++  sockaddr_un addr = {};
++  addr.sun_family = AF_UNIX;
++  std::strncpy(addr.sun_path, pipe_name_.c_str(), sizeof(addr.sun_path) - 1);
++  if (bind(server_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
++    LOG(WARNING) << "EchoIpcServer: bind failed: " << errno;
++    close(server_fd);
++    return;
++  }
++  chmod(pipe_name_.c_str(), 0600);
++  if (listen(server_fd, 4) != 0) {
++    LOG(WARNING) << "EchoIpcServer: listen failed: " << errno;
++    close(server_fd);
++    unlink(pipe_name_.c_str());
++    return;
++  }
++  listen_fd_.store(server_fd);
++
++  while (!stop_requested_.load()) {
++    int client_fd = accept(server_fd, nullptr, nullptr);
++    if (client_fd < 0) {
++      if (errno == EINTR && !stop_requested_.load()) {
++        continue;
++      }
++      break;
++    }
++    if (stop_requested_.load()) {
++      close(client_fd);
++      break;
++    }
++    auto conn = std::make_shared<ClientConn>();
++    conn->fd = client_fd;
++    ClientId id = next_client_id_.fetch_add(1);
++    {
++      base::AutoLock lock(clients_lock_);
++      clients_[id] = conn;
++    }
++    std::thread([this, id, conn]() { ReadLoop(id, conn); }).detach();
++  }
++#endif
 +}
 +
 +void EchoIpcServer::ReadLoop(ClientId client_id,
@@ -1680,17 +1833,19 @@ index 0000000000..cf29615c6f
 +  std::vector<char> chunk(16384);
 +
 +  while (!stop_requested_.load() && !conn->closed.load()) {
++    size_t bytes_read = 0;
++#if BUILDFLAG(IS_WIN)
 +    OVERLAPPED ov = {};
 +    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-+    DWORD bytes_read = 0;
++    DWORD win_bytes_read = 0;
 +    BOOL ok = ReadFile(conn->pipe, chunk.data(),
-+                       static_cast<DWORD>(chunk.size()), &bytes_read, &ov);
++                       static_cast<DWORD>(chunk.size()), &win_bytes_read, &ov);
 +    if (!ok) {
 +      DWORD err = GetLastError();
 +      if (err == ERROR_IO_PENDING) {
 +        DWORD wait = WaitForSingleObject(ov.hEvent, INFINITE);
 +        if (wait == WAIT_OBJECT_0) {
-+          ok = GetOverlappedResult(conn->pipe, &ov, &bytes_read, FALSE);
++          ok = GetOverlappedResult(conn->pipe, &ov, &win_bytes_read, FALSE);
 +        } else {
 +          ok = FALSE;
 +        }
@@ -1698,9 +1853,22 @@ index 0000000000..cf29615c6f
 +    }
 +    CloseHandle(ov.hEvent);
 +
-+    if (!ok || bytes_read == 0) {
++    if (!ok || win_bytes_read == 0) {
 +      break;
 +    }
++    bytes_read = static_cast<size_t>(win_bytes_read);
++#elif BUILDFLAG(IS_POSIX)
++    ssize_t n = read(conn->fd, chunk.data(), chunk.size());
++    if (n < 0 && errno == EINTR) {
++      continue;
++    }
++    if (n <= 0) {
++      break;
++    }
++    bytes_read = static_cast<size_t>(n);
++#else
++    break;
++#endif
 +
 +    buffer.append(chunk.data(), bytes_read);
 +    size_t pos = 0;
@@ -1740,6 +1908,7 @@ index 0000000000..cf29615c6f
 +    return false;
 +  }
 +  base::AutoLock lock(conn->write_lock);
++#if BUILDFLAG(IS_WIN)
 +  if (conn->closed.load() || conn->pipe == INVALID_HANDLE_VALUE) {
 +    return false;
 +  }
@@ -1769,6 +1938,27 @@ index 0000000000..cf29615c6f
 +    remaining = remaining.subspan(written);
 +  }
 +  return true;
++#elif BUILDFLAG(IS_POSIX)
++  if (conn->closed.load() || conn->fd < 0) {
++    return false;
++  }
++  const char* ptr = line.data();
++  size_t remaining = line.size();
++  while (remaining > 0) {
++    ssize_t n = send(conn->fd, ptr, remaining, MSG_NOSIGNAL);
++    if (n <= 0) {
++      if (n < 0 && errno == EINTR) {
++        continue;
++      }
++      return false;
++    }
++    ptr += n;
++    remaining -= static_cast<size_t>(n);
++  }
++  return true;
++#else
++  return false;
++#endif
 +}
 +
 +}  // namespace echo
@@ -1777,7 +1967,7 @@ new file mode 100644
 index 0000000000..dc7e9585df
 --- /dev/null
 +++ b/echo_shell/browser/echo_ipc_server.h
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,76 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
@@ -1796,6 +1986,7 @@ index 0000000000..dc7e9585df
 +#include "base/task/single_thread_task_runner.h"
 +#include "base/threading/thread.h"
 +#include "base/values.h"
++#include "build/build_config.h"
 +
 +namespace echo {
 +
@@ -1842,6 +2033,9 @@ index 0000000000..dc7e9585df
 +  std::atomic<bool> stop_requested_{false};
 +  std::atomic<uint64_t> next_client_id_{1};
 +  std::unique_ptr<base::Thread> accept_thread_;
++#if BUILDFLAG(IS_POSIX)
++  std::atomic<int> listen_fd_{-1};
++#endif
 +
 +  base::Lock clients_lock_;
 +  base::flat_map<ClientId, std::shared_ptr<ClientConn>> clients_;
@@ -1855,7 +2049,7 @@ new file mode 100644
 index 0000000000..8395a7905f
 --- /dev/null
 +++ b/echo_shell/browser/echo_shell_manager.cc
-@@ -0,0 +1,690 @@
+@@ -0,0 +1,693 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
@@ -1874,6 +2068,7 @@ index 0000000000..8395a7905f
 +#include "content/public/browser/render_frame_host.h"
 +#include "content/public/browser/web_contents.h"
 +#include "echo_shell/browser/echo_browser_window.h"
++#include "build/build_config.h"
 +#include "echo_shell/browser/echo_tray_and_dialog_win.h"
 +#include "mojo/public/cpp/bindings/self_owned_receiver.h"
 +#include "ui/gfx/geometry/rect.h"
@@ -2434,12 +2629,14 @@ index 0000000000..8395a7905f
 +
 +  if (method == "dialog.showOpenDialog" || method == "dialog.showSaveDialog" ||
 +      method == "dialog.showMessageBox") {
-+    HWND owner = nullptr;
++    NativeWindowHandle owner = nullptr;
++#if BUILDFLAG(IS_WIN)
 +    if (std::optional<int> wid = params->FindInt("windowId")) {
 +      if (auto* w = LookupWindow(*wid)) {
 +        owner = w->GetHwnd();
 +      }
 +    }
++#endif
 +    base::DictValue res;
 +    if (method == "dialog.showOpenDialog") {
 +      res = ShowOpenDialogWin(owner, *params);
@@ -2672,24 +2869,30 @@ new file mode 100644
 index 0000000000..6c8f6442ad
 --- /dev/null
 +++ b/echo_shell/browser/echo_tray_and_dialog_win.cc
-@@ -0,0 +1,333 @@
+@@ -0,0 +1,400 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
 +#include "echo_shell/browser/echo_tray_and_dialog_win.h"
 +
++#include <algorithm>
++#include <utility>
++
++#include "base/strings/utf_string_conversions.h"
++#include "build/build_config.h"
++
++#if BUILDFLAG(IS_WIN)
 +#include <commdlg.h>
 +#include <shellapi.h>
 +#include <shobjidl.h>
 +#include <wrl/client.h>
 +
-+#include <algorithm>
-+#include <utility>
-+
 +#include "base/containers/span.h"
-+#include "base/strings/utf_string_conversions.h"
++#endif
 +
 +namespace echo {
++
++#if BUILDFLAG(IS_WIN)
 +
 +namespace {
 +
@@ -3005,28 +3208,98 @@ index 0000000000..6c8f6442ad
 +  return result;
 +}
 +
++#else
++
++EchoTrayIcon::EchoTrayIcon(int tray_id,
++                           const std::string& tooltip,
++                           const std::string& icon_path,
++                           OnClickCallback on_click,
++                           OnMenuClickCallback on_menu_click)
++    : tray_id_(tray_id),
++      tooltip_(tooltip),
++      icon_path_(icon_path),
++      on_click_(std::move(on_click)),
++      on_menu_click_(std::move(on_menu_click)) {}
++
++EchoTrayIcon::~EchoTrayIcon() {
++  Destroy();
++}
++
++bool EchoTrayIcon::Create() {
++  added_ = false;
++  return false;
++}
++
++void EchoTrayIcon::SetTooltip(const std::string& tooltip) {
++  tooltip_ = tooltip;
++}
++
++void EchoTrayIcon::SetMenu(std::vector<TrayMenuItem> items) {
++  menu_items_ = std::move(items);
++}
++
++void EchoTrayIcon::Destroy() {
++  added_ = false;
++}
++
++base::DictValue ShowOpenDialogWin(NativeWindowHandle owner,
++                                  const base::DictValue& options) {
++  base::DictValue result;
++  result.Set("canceled", true);
++  result.Set("filePaths", base::ListValue());
++  result.Set("unsupported", true);
++  return result;
++}
++
++base::DictValue ShowSaveDialogWin(NativeWindowHandle owner,
++                                  const base::DictValue& options) {
++  base::DictValue result;
++  result.Set("canceled", true);
++  result.Set("unsupported", true);
++  return result;
++}
++
++base::DictValue ShowMessageBoxWin(NativeWindowHandle owner,
++                                  const base::DictValue& options) {
++  base::DictValue result;
++  result.Set("response", 1);
++  result.Set("unsupported", true);
++  return result;
++}
++
++#endif  // BUILDFLAG(IS_WIN)
++
 +}  // namespace echo
 diff --git a/echo_shell/browser/echo_tray_and_dialog_win.h b/echo_shell/browser/echo_tray_and_dialog_win.h
 new file mode 100644
 index 0000000000..1b83d71179
 --- /dev/null
 +++ b/echo_shell/browser/echo_tray_and_dialog_win.h
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,91 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
 +#ifndef ECHO_SHELL_BROWSER_ECHO_TRAY_AND_DIALOG_WIN_H_
 +#define ECHO_SHELL_BROWSER_ECHO_TRAY_AND_DIALOG_WIN_H_
 +
-+#include <windows.h>
-+
 +#include <string>
 +#include <vector>
 +
 +#include "base/functional/callback.h"
 +#include "base/values.h"
++#include "build/build_config.h"
++
++#if BUILDFLAG(IS_WIN)
++#include <windows.h>
++#endif
 +
 +namespace echo {
++
++#if BUILDFLAG(IS_WIN)
++using NativeWindowHandle = HWND;
++#else
++using NativeWindowHandle = void*;
++#endif
 +
 +struct TrayMenuItem {
 +  int command_id = 0;
@@ -3037,7 +3310,7 @@ index 0000000000..1b83d71179
 +  bool checked = false;
 +};
 +
-+// Native Windows system tray icon (Shell_NotifyIconW) with context menu.
++// Native system tray icon (Win32 Shell_NotifyIconW; no-op stub on POSIX).
 +class EchoTrayIcon {
 + public:
 +  using OnClickCallback = base::RepeatingCallback<void(int tray_id)>;
@@ -3060,11 +3333,13 @@ index 0000000000..1b83d71179
 +  void Destroy();
 +
 + private:
++#if BUILDFLAG(IS_WIN)
 +  static LRESULT CALLBACK WndProc(HWND hwnd,
 +                                  UINT msg,
 +                                  WPARAM wparam,
 +                                  LPARAM lparam);
 +  void ShowContextMenu();
++#endif
 +
 +  int tray_id_;
 +  std::string tooltip_;
@@ -3072,17 +3347,22 @@ index 0000000000..1b83d71179
 +  OnClickCallback on_click_;
 +  OnMenuClickCallback on_menu_click_;
 +
++#if BUILDFLAG(IS_WIN)
 +  HWND hwnd_ = nullptr;
 +  HICON hicon_ = nullptr;
 +  bool owns_icon_ = false;
++#endif
 +  bool added_ = false;
 +  std::vector<TrayMenuItem> menu_items_;
 +};
 +
-+// Native Windows dialogs (Electron `dialog` compatible).
-+base::DictValue ShowOpenDialogWin(HWND owner, const base::DictValue& options);
-+base::DictValue ShowSaveDialogWin(HWND owner, const base::DictValue& options);
-+base::DictValue ShowMessageBoxWin(HWND owner, const base::DictValue& options);
++// Native dialogs (Electron `dialog` compatible).
++base::DictValue ShowOpenDialogWin(NativeWindowHandle owner,
++                                  const base::DictValue& options);
++base::DictValue ShowSaveDialogWin(NativeWindowHandle owner,
++                                  const base::DictValue& options);
++base::DictValue ShowMessageBoxWin(NativeWindowHandle owner,
++                                  const base::DictValue& options);
 +
 +}  // namespace echo
 +

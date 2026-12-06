@@ -694,7 +694,7 @@ new file mode 100644
 index 0000000000..c9fc4e6bef
 --- /dev/null
 +++ b/chrome/browser/ego/ego_ipc_server.cc
-@@ -0,0 +1,354 @@
+@@ -0,0 +1,582 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -719,6 +719,14 @@ index 0000000000..c9fc4e6bef
 +#include <sddl.h>
 +
 +#include "base/win/access_token.h"
++#elif BUILDFLAG(IS_POSIX)
++#include <errno.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/un.h>
++#include <unistd.h>
++#include <algorithm>
++#include <cstring>
 +#endif
 +
 +namespace ego {
@@ -751,6 +759,8 @@ index 0000000000..c9fc4e6bef
 +struct EgoIpcServer::ClientConnection {
 +#if BUILDFLAG(IS_WIN)
 +  HANDLE pipe = INVALID_HANDLE_VALUE;
++#elif BUILDFLAG(IS_POSIX)
++  int fd = -1;
 +#endif
 +  base::Lock write_lock;
 +  bool closed = false;
@@ -760,6 +770,12 @@ index 0000000000..c9fc4e6bef
 +    if (pipe != INVALID_HANDLE_VALUE) {
 +      CloseHandle(pipe);
 +      pipe = INVALID_HANDLE_VALUE;
++    }
++#elif BUILDFLAG(IS_POSIX)
++    if (fd >= 0) {
++      shutdown(fd, SHUT_RDWR);
++      close(fd);
++      fd = -1;
 +    }
 +#endif
 +  }
@@ -777,7 +793,18 @@ index 0000000000..c9fc4e6bef
 +  if (custom.has_value() && !custom->empty()) {
 +    pipe_name_ = *custom;
 +  } else {
++#if BUILDFLAG(IS_WIN)
 +    pipe_name_ = kDefaultPipeName;
++#elif BUILDFLAG(IS_POSIX)
++    std::optional<std::string> xdg = env->GetVar("XDG_RUNTIME_DIR");
++    if (xdg.has_value() && !xdg->empty()) {
++      pipe_name_ = *xdg + "/ego-browser-ipc.sock";
++    } else {
++      pipe_name_ = "/tmp/ego-browser-ipc.sock";
++    }
++#else
++    pipe_name_ = kDefaultPipeName;
++#endif
 +  }
 +}
 +
@@ -786,7 +813,7 @@ index 0000000000..c9fc4e6bef
 +}
 +
 +bool EgoIpcServer::Start() {
-+#if BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_POSIX)
 +  accept_thread_ = std::make_unique<base::Thread>("EgoIpcAcceptThread");
 +  if (!accept_thread_->Start()) {
 +    return false;
@@ -830,6 +857,47 @@ index 0000000000..c9fc4e6bef
 +  if (accept_thread_) {
 +    accept_thread_->Stop();
 +    accept_thread_.reset();
++  }
++#elif BUILDFLAG(IS_POSIX)
++  {
++    base::AutoLock auto_lock(lock_);
++    if (stopping_) {
++      return;
++    }
++    stopping_ = true;
++    for (auto& [id, conn] : clients_) {
++      base::AutoLock write_guard(conn->write_lock);
++      conn->closed = true;
++      if (conn->fd >= 0) {
++        shutdown(conn->fd, SHUT_RDWR);
++        close(conn->fd);
++        conn->fd = -1;
++      }
++    }
++    clients_.clear();
++  }
++
++  if (!pipe_name_.empty() && pipe_name_.size() < sizeof(sockaddr_un::sun_path)) {
++    int wake = socket(AF_UNIX, SOCK_STREAM, 0);
++    if (wake >= 0) {
++      sockaddr_un addr = {};
++      addr.sun_family = AF_UNIX;
++      std::strncpy(addr.sun_path, pipe_name_.c_str(), sizeof(addr.sun_path) - 1);
++      connect(wake, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
++      close(wake);
++    }
++  }
++
++  if (accept_thread_) {
++    accept_thread_->Stop();
++    accept_thread_.reset();
++  }
++  if (listen_fd_ >= 0) {
++    close(listen_fd_);
++    listen_fd_ = -1;
++  }
++  if (!pipe_name_.empty()) {
++    unlink(pipe_name_.c_str());
 +  }
 +#endif
 +}
@@ -880,6 +948,41 @@ index 0000000000..c9fc4e6bef
 +      break;
 +    }
 +    remaining = remaining.subspan(written);
++  }
++#elif BUILDFLAG(IS_POSIX)
++  std::optional<std::string> serialized = base::WriteJson(payload);
++  if (!serialized.has_value()) {
++    return;
++  }
++  serialized->push_back('\n');
++
++  std::shared_ptr<ClientConnection> conn;
++  {
++    base::AutoLock auto_lock(lock_);
++    auto it = clients_.find(client_id);
++    if (it == clients_.end()) {
++      return;
++    }
++    conn = it->second;
++  }
++
++  base::AutoLock write_guard(conn->write_lock);
++  if (conn->closed || conn->fd < 0) {
++    return;
++  }
++
++  const char* ptr = serialized->data();
++  size_t remaining = serialized->size();
++  while (remaining > 0) {
++    ssize_t n = send(conn->fd, ptr, remaining, MSG_NOSIGNAL);
++    if (n <= 0) {
++      if (n < 0 && errno == EINTR) {
++        continue;
++      }
++      break;
++    }
++    ptr += n;
++    remaining -= static_cast<size_t>(n);
 +  }
 +#endif
 +}
@@ -966,6 +1069,71 @@ index 0000000000..c9fc4e6bef
 +        base::BindOnce(&EgoIpcServer::ClientReadLoop, base::Unretained(this),
 +                       client_id, std::move(conn)));
 +  }
++#elif BUILDFLAG(IS_POSIX)
++  if (pipe_name_.empty() || pipe_name_.size() >= sizeof(sockaddr_un::sun_path)) {
++    LOG(ERROR) << "EgoIpcServer: invalid Unix socket path: " << pipe_name_;
++    return;
++  }
++  unlink(pipe_name_.c_str());
++  listen_fd_ = socket(AF_UNIX, SOCK_STREAM, 0);
++  if (listen_fd_ < 0) {
++    LOG(WARNING) << "EgoIpcServer: socket(AF_UNIX) failed: " << errno;
++    return;
++  }
++  sockaddr_un addr = {};
++  addr.sun_family = AF_UNIX;
++  std::strncpy(addr.sun_path, pipe_name_.c_str(), sizeof(addr.sun_path) - 1);
++  if (bind(listen_fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
++    LOG(WARNING) << "EgoIpcServer: bind failed: " << errno;
++    close(listen_fd_);
++    listen_fd_ = -1;
++    return;
++  }
++  chmod(pipe_name_.c_str(), 0600);
++  if (listen(listen_fd_, 16) != 0) {
++    LOG(WARNING) << "EgoIpcServer: listen failed: " << errno;
++    close(listen_fd_);
++    listen_fd_ = -1;
++    unlink(pipe_name_.c_str());
++    return;
++  }
++
++  while (true) {
++    {
++      base::AutoLock auto_lock(lock_);
++      if (stopping_) {
++        break;
++      }
++    }
++    int client_fd = accept(listen_fd_, nullptr, nullptr);
++    if (client_fd < 0) {
++      if (errno == EINTR) {
++        continue;
++      }
++      break;
++    }
++
++    bool should_stop = false;
++    ClientId client_id = 0;
++    auto conn = std::make_shared<ClientConnection>();
++    conn->fd = client_fd;
++    {
++      base::AutoLock auto_lock(lock_);
++      should_stop = stopping_;
++      if (!should_stop) {
++        client_id = next_client_id_++;
++        clients_[client_id] = conn;
++      }
++    }
++    if (should_stop) {
++      continue;
++    }
++    base::ThreadPool::PostTask(
++        FROM_HERE,
++        {base::MayBlock(), base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
++        base::BindOnce(&EgoIpcServer::ClientReadLoop, base::Unretained(this),
++                       client_id, std::move(conn)));
++  }
 +#endif
 +}
 +
@@ -1045,6 +1213,66 @@ index 0000000000..c9fc4e6bef
 +    ui_task_runner_->PostTask(FROM_HERE,
 +                              base::BindOnce(on_disconnect_, client_id));
 +  }
++#elif BUILDFLAG(IS_POSIX)
++  std::string buffer;
++  std::vector<char> chunk(64 * 1024);
++  while (true) {
++    {
++      base::AutoLock auto_lock(lock_);
++      if (stopping_) {
++        break;
++      }
++    }
++    ssize_t n = read(conn->fd, chunk.data(), chunk.size());
++    if (n < 0 && errno == EINTR) {
++      continue;
++    }
++    if (n <= 0) {
++      break;
++    }
++    buffer.append(chunk.data(), static_cast<size_t>(n));
++    size_t newline_pos = std::string::npos;
++    while ((newline_pos = buffer.find('\n')) != std::string::npos) {
++      std::string line = buffer.substr(0, newline_pos);
++      buffer.erase(0, newline_pos + 1);
++      if (!line.empty() && line.back() == '\r') {
++        line.pop_back();
++      }
++      if (line.empty()) {
++        continue;
++      }
++      std::optional<base::DictValue> parsed =
++          base::JSONReader::ReadDict(line, base::JSON_PARSE_RFC);
++      if (!parsed.has_value()) {
++        continue;
++      }
++      ui_task_runner_->PostTask(
++          FROM_HERE,
++          base::BindOnce(on_message_, client_id, std::move(*parsed)));
++    }
++  }
++
++  bool notify_disconnect = false;
++  {
++    base::AutoLock auto_lock(lock_);
++    if (!stopping_) {
++      clients_.erase(client_id);
++      notify_disconnect = true;
++    }
++  }
++  {
++    base::AutoLock write_guard(conn->write_lock);
++    conn->closed = true;
++    if (conn->fd >= 0) {
++      shutdown(conn->fd, SHUT_RDWR);
++      close(conn->fd);
++      conn->fd = -1;
++    }
++  }
++  if (notify_disconnect) {
++    ui_task_runner_->PostTask(FROM_HERE,
++                              base::BindOnce(on_disconnect_, client_id));
++  }
 +#endif
 +}
 +
@@ -1054,7 +1282,7 @@ new file mode 100644
 index 0000000000..981e873fd6
 --- /dev/null
 +++ b/chrome/browser/ego/ego_ipc_server.h
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,72 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1073,6 +1301,7 @@ index 0000000000..981e873fd6
 +#include "base/task/sequenced_task_runner.h"
 +#include "base/threading/thread.h"
 +#include "base/values.h"
++#include "build/build_config.h"
 +
 +namespace ego {
 +
@@ -1118,6 +1347,9 @@ index 0000000000..981e873fd6
 +  std::map<ClientId, std::shared_ptr<ClientConnection>> clients_;
 +
 +  std::unique_ptr<base::Thread> accept_thread_;
++#if BUILDFLAG(IS_POSIX)
++  int listen_fd_ = -1;
++#endif
 +};
 +
 +}  // namespace ego

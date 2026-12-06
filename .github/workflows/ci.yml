@@ -21,5 +21,9 @@ jobs:
       - name: Verify layered Chromium patches
         run: node scripts/verify-patches.mjs
 
+      - name: Check Linux build script syntax
+        if: runner.os == 'Linux'
+        run: bash -n scripts/reapply-patches.sh scripts/build-linux.sh scripts/package-echo-runtime-linux.sh
+
       - name: Run echo-sdk and ego-cli unit tests
         run: node --test packages/echo-sdk/index.test.mjs packages/ego-cli/ego-pipe-host.test.mjs

@@ -1,0 +1,34 @@
+# Linux x64 Official Lean Chromium 159 GN configuration (src/out/Lean-Linux-x64)
+# Supports both Lean AI Browser (chrome) and Echo Shell Runtime (echo_shell) via Ozone Wayland/X11.
+
+is_debug = false
+is_official_build = true
+chrome_pgo_phase = 0
+optimize_for_size = true
+is_component_build = false
+symbol_level = 0
+target_os = "linux"
+target_cpu = "x64"
+
+# Ozone display stack (Wayland + X11 runtime auto-detection)
+use_ozone = true
+ozone_auto_platforms = true
+ozone_platform_wayland = true
+ozone_platform_x11 = true
+
+# Batch 1: Low-risk, high-yield feature pruning
+enable_print_preview = false
+enable_pdf_save_to_drive = false
+enable_pdf_ink2 = false
+pdf_enable_xfa = false
+enable_openxr = false
+enable_vr = false
+webnn_use_tflite = false
+webnn_use_litert = false
+webnn_install_runtime_in_chrome_installer = false
+
+# Batch 2: Upstream on-device AI stack & toolchain bloat removal
+enable_compose = false
+use_on_device_model_service = false
+translate_genders = false
+dawn_use_built_dxc = false
