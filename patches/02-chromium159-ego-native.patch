@@ -691,10 +691,10 @@ index 0000000000..f991163351
 +#endif  // CHROME_BROWSER_EGO_EGO_CDP_BRIDGE_H_
 diff --git a/chrome/browser/ego/ego_ipc_server.cc b/chrome/browser/ego/ego_ipc_server.cc
 new file mode 100644
-index 0000000000..c9fc4e6bef
+index 0000000000..a18b91c79a
 --- /dev/null
 +++ b/chrome/browser/ego/ego_ipc_server.cc
-@@ -0,0 +1,582 @@
+@@ -0,0 +1,586 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -882,7 +882,10 @@ index 0000000000..c9fc4e6bef
 +    if (wake >= 0) {
 +      sockaddr_un addr = {};
 +      addr.sun_family = AF_UNIX;
-+      std::strncpy(addr.sun_path, pipe_name_.c_str(), sizeof(addr.sun_path) - 1);
++      auto path_dst = base::as_writable_byte_span(addr.sun_path);
++      auto path_src = base::as_byte_span(pipe_name_);
++      const size_t copy_len = std::min(path_src.size(), path_dst.size() - 1);
++      path_dst.first(copy_len).copy_from(path_src.first(copy_len));
 +      connect(wake, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
 +      close(wake);
 +    }
@@ -971,18 +974,16 @@ index 0000000000..c9fc4e6bef
 +    return;
 +  }
 +
-+  const char* ptr = serialized->data();
-+  size_t remaining = serialized->size();
-+  while (remaining > 0) {
-+    ssize_t n = send(conn->fd, ptr, remaining, MSG_NOSIGNAL);
++  base::span<const uint8_t> remaining = base::as_byte_span(*serialized);
++  while (!remaining.empty()) {
++    ssize_t n = send(conn->fd, remaining.data(), remaining.size(), MSG_NOSIGNAL);
 +    if (n <= 0) {
 +      if (n < 0 && errno == EINTR) {
 +        continue;
 +      }
 +      break;
 +    }
-+    ptr += n;
-+    remaining -= static_cast<size_t>(n);
++    remaining = remaining.subspan(static_cast<size_t>(n));
 +  }
 +#endif
 +}
@@ -1082,7 +1083,10 @@ index 0000000000..c9fc4e6bef
 +  }
 +  sockaddr_un addr = {};
 +  addr.sun_family = AF_UNIX;
-+  std::strncpy(addr.sun_path, pipe_name_.c_str(), sizeof(addr.sun_path) - 1);
++  auto path_dst = base::as_writable_byte_span(addr.sun_path);
++  auto path_src = base::as_byte_span(pipe_name_);
++  const size_t copy_len = std::min(path_src.size(), path_dst.size() - 1);
++  path_dst.first(copy_len).copy_from(path_src.first(copy_len));
 +  if (bind(listen_fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
 +    LOG(WARNING) << "EgoIpcServer: bind failed: " << errno;
 +    close(listen_fd_);
@@ -1279,7 +1283,7 @@ index 0000000000..c9fc4e6bef
 +}  // namespace ego
 diff --git a/chrome/browser/ego/ego_ipc_server.h b/chrome/browser/ego/ego_ipc_server.h
 new file mode 100644
-index 0000000000..981e873fd6
+index 0000000000..6f449362cb
 --- /dev/null
 +++ b/chrome/browser/ego/ego_ipc_server.h
 @@ -0,0 +1,72 @@

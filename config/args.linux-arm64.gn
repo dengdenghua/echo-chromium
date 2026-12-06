@@ -10,7 +10,6 @@ is_component_build = false
 symbol_level = 0
 target_os = "linux"
 target_cpu = "arm64"
-arm_use_neon = true
 
 # Ozone display stack (Wayland + X11 runtime auto-detection)
 use_ozone = true

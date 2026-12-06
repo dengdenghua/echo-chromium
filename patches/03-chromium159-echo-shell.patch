@@ -12,7 +12,7 @@ index cdea26b74d..cf29c27aff 100644
          "//device:device_unittests",
 diff --git a/echo_shell/BUILD.gn b/echo_shell/BUILD.gn
 new file mode 100644
-index 0000000000..991731c49b
+index 0000000000..a1fa87bd88
 --- /dev/null
 +++ b/echo_shell/BUILD.gn
 @@ -0,0 +1,132 @@
@@ -150,7 +150,7 @@ index 0000000000..991731c49b
 +}
 diff --git a/echo_shell/app/echo_main.cc b/echo_shell/app/echo_main.cc
 new file mode 100644
-index 0000000000..4b51ee938a
+index 0000000000..37703ea651
 --- /dev/null
 +++ b/echo_shell/app/echo_main.cc
 @@ -0,0 +1,41 @@
@@ -197,10 +197,10 @@ index 0000000000..4b51ee938a
 +#endif
 diff --git a/echo_shell/app/echo_main_delegate.cc b/echo_shell/app/echo_main_delegate.cc
 new file mode 100644
-index 0000000000..473df044d1
+index 0000000000..f1e481d02f
 --- /dev/null
 +++ b/echo_shell/app/echo_main_delegate.cc
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,87 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
@@ -214,7 +214,10 @@ index 0000000000..473df044d1
 +#include "base/logging.h"
 +#include "base/logging/logging_settings.h"
 +#include "base/path_service.h"
++#include "build/build_config.h"
++#if BUILDFLAG(IS_WIN)
 +#include "base/win/win_util.h"
++#endif
 +#include "components/memory_system/initializer.h"
 +#include "components/memory_system/parameters.h"
 +#include "content/public/common/content_switches.h"
@@ -229,7 +232,9 @@ index 0000000000..473df044d1
 +EchoMainDelegate::~EchoMainDelegate() = default;
 +
 +std::optional<int> EchoMainDelegate::BasicStartupComplete() {
++#if BUILDFLAG(IS_WIN)
 +  base::win::EnableStrictHandleCheckingForCurrentProcess();
++#endif
 +
 +  logging::LoggingSettings settings;
 +  settings.logging_dest = logging::LOG_TO_SYSTEM_DEBUG_LOG |
@@ -521,7 +526,7 @@ index 0000000000..0c4e050551
 +#endif  // ECHO_SHELL_BROWSER_ECHO_BROWSER_CONTEXT_H_
 diff --git a/echo_shell/browser/echo_browser_main_parts.cc b/echo_shell/browser/echo_browser_main_parts.cc
 new file mode 100644
-index 0000000000..fda8bef747
+index 0000000000..e87cca76bc
 --- /dev/null
 +++ b/echo_shell/browser/echo_browser_main_parts.cc
 @@ -0,0 +1,194 @@
@@ -787,7 +792,7 @@ index 0000000000..8e96571ddf
 +#endif  // ECHO_SHELL_BROWSER_ECHO_BROWSER_MAIN_PARTS_H_
 diff --git a/echo_shell/browser/echo_browser_window.cc b/echo_shell/browser/echo_browser_window.cc
 new file mode 100644
-index 0000000000..77c39ed850
+index 0000000000..8856c4c0ad
 --- /dev/null
 +++ b/echo_shell/browser/echo_browser_window.cc
 @@ -0,0 +1,281 @@
@@ -1074,7 +1079,7 @@ index 0000000000..77c39ed850
 +}  // namespace echo
 diff --git a/echo_shell/browser/echo_browser_window.h b/echo_shell/browser/echo_browser_window.h
 new file mode 100644
-index 0000000000..7d7967b683
+index 0000000000..257fce621e
 --- /dev/null
 +++ b/echo_shell/browser/echo_browser_window.h
 @@ -0,0 +1,125 @@
@@ -1205,7 +1210,7 @@ index 0000000000..7d7967b683
 +#endif  // ECHO_SHELL_BROWSER_ECHO_BROWSER_WINDOW_H_
 diff --git a/echo_shell/browser/echo_content_browser_client.cc b/echo_shell/browser/echo_content_browser_client.cc
 new file mode 100644
-index 0000000000..585d34afaf
+index 0000000000..861c281b9b
 --- /dev/null
 +++ b/echo_shell/browser/echo_content_browser_client.cc
 @@ -0,0 +1,215 @@
@@ -1426,7 +1431,7 @@ index 0000000000..585d34afaf
 +}  // namespace echo
 diff --git a/echo_shell/browser/echo_content_browser_client.h b/echo_shell/browser/echo_content_browser_client.h
 new file mode 100644
-index 0000000000..b6e16bba92
+index 0000000000..a188e5f795
 --- /dev/null
 +++ b/echo_shell/browser/echo_content_browser_client.h
 @@ -0,0 +1,68 @@
@@ -1500,10 +1505,10 @@ index 0000000000..b6e16bba92
 +#endif  // ECHO_SHELL_BROWSER_ECHO_CONTENT_BROWSER_CLIENT_H_
 diff --git a/echo_shell/browser/echo_ipc_server.cc b/echo_shell/browser/echo_ipc_server.cc
 new file mode 100644
-index 0000000000..cf29615c6f
+index 0000000000..d0cda19d49
 --- /dev/null
 +++ b/echo_shell/browser/echo_ipc_server.cc
-@@ -0,0 +1,458 @@
+@@ -0,0 +1,469 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
@@ -1511,6 +1516,7 @@ index 0000000000..cf29615c6f
 +
 +#include <thread>
 +#include <utility>
++#include <algorithm>
 +#include <vector>
 +
 +#include "base/containers/span.h"
@@ -1636,7 +1642,13 @@ index 0000000000..cf29615c6f
 +    if (wake >= 0) {
 +      sockaddr_un addr = {};
 +      addr.sun_family = AF_UNIX;
-+      std::strncpy(addr.sun_path, pipe_name_.c_str(), sizeof(addr.sun_path) - 1);
++      {
++        auto dst = base::as_writable_byte_span(addr.sun_path);
++        auto src = base::as_byte_span(pipe_name_);
++        size_t copy_len = std::min(src.size(), dst.size() - 1);
++        dst.first(copy_len).copy_from(src.first(copy_len));
++        dst[copy_len] = 0;
++      }
 +      connect(wake, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
 +      close(wake);
 +    }
@@ -1788,7 +1800,13 @@ index 0000000000..cf29615c6f
 +  }
 +  sockaddr_un addr = {};
 +  addr.sun_family = AF_UNIX;
-+  std::strncpy(addr.sun_path, pipe_name_.c_str(), sizeof(addr.sun_path) - 1);
++  {
++        auto dst = base::as_writable_byte_span(addr.sun_path);
++        auto src = base::as_byte_span(pipe_name_);
++        size_t copy_len = std::min(src.size(), dst.size() - 1);
++        dst.first(copy_len).copy_from(src.first(copy_len));
++        dst[copy_len] = 0;
++      }
 +  if (bind(server_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
 +    LOG(WARNING) << "EchoIpcServer: bind failed: " << errno;
 +    close(server_fd);
@@ -1942,18 +1960,16 @@ index 0000000000..cf29615c6f
 +  if (conn->closed.load() || conn->fd < 0) {
 +    return false;
 +  }
-+  const char* ptr = line.data();
-+  size_t remaining = line.size();
-+  while (remaining > 0) {
-+    ssize_t n = send(conn->fd, ptr, remaining, MSG_NOSIGNAL);
++  base::span<const uint8_t> remaining = base::as_byte_span(line);
++  while (!remaining.empty()) {
++    ssize_t n = send(conn->fd, remaining.data(), remaining.size(), MSG_NOSIGNAL);
 +    if (n <= 0) {
 +      if (n < 0 && errno == EINTR) {
 +        continue;
 +      }
 +      return false;
 +    }
-+    ptr += n;
-+    remaining -= static_cast<size_t>(n);
++    remaining = remaining.subspan(static_cast<size_t>(n));
 +  }
 +  return true;
 +#else
@@ -1964,7 +1980,7 @@ index 0000000000..cf29615c6f
 +}  // namespace echo
 diff --git a/echo_shell/browser/echo_ipc_server.h b/echo_shell/browser/echo_ipc_server.h
 new file mode 100644
-index 0000000000..dc7e9585df
+index 0000000000..cb42763813
 --- /dev/null
 +++ b/echo_shell/browser/echo_ipc_server.h
 @@ -0,0 +1,76 @@
@@ -2046,7 +2062,7 @@ index 0000000000..dc7e9585df
 +#endif  // ECHO_SHELL_BROWSER_ECHO_IPC_SERVER_H_
 diff --git a/echo_shell/browser/echo_shell_manager.cc b/echo_shell/browser/echo_shell_manager.cc
 new file mode 100644
-index 0000000000..8395a7905f
+index 0000000000..2bd966c6cc
 --- /dev/null
 +++ b/echo_shell/browser/echo_shell_manager.cc
 @@ -0,0 +1,693 @@
@@ -2351,7 +2367,7 @@ index 0000000000..8395a7905f
 +    info.Set("name", "echo_shell");
 +    info.Set("echoShell", "0.1.0");
 +    info.Set("chromium", std::string(version_info::GetVersionNumber()));
-+    info.Set("userData", base::WideToUTF8(browser_context_->GetPath().value()));
++    info.Set("userData", browser_context_->GetPath().AsUTF8Unsafe());
 +    SendReply(client_id, req_id, base::Value(std::move(info)));
 +    return;
 +  }
@@ -2866,7 +2882,7 @@ index 0000000000..e40e833463
 +#endif  // ECHO_SHELL_BROWSER_ECHO_SHELL_MANAGER_H_
 diff --git a/echo_shell/browser/echo_tray_and_dialog_win.cc b/echo_shell/browser/echo_tray_and_dialog_win.cc
 new file mode 100644
-index 0000000000..6c8f6442ad
+index 0000000000..dec77cdc9e
 --- /dev/null
 +++ b/echo_shell/browser/echo_tray_and_dialog_win.cc
 @@ -0,0 +1,400 @@
@@ -3272,10 +3288,10 @@ index 0000000000..6c8f6442ad
 +}  // namespace echo
 diff --git a/echo_shell/browser/echo_tray_and_dialog_win.h b/echo_shell/browser/echo_tray_and_dialog_win.h
 new file mode 100644
-index 0000000000..1b83d71179
+index 0000000000..3727b62c7a
 --- /dev/null
 +++ b/echo_shell/browser/echo_tray_and_dialog_win.h
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,94 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
@@ -3327,6 +3343,9 @@ index 0000000000..1b83d71179
 +  EchoTrayIcon(const EchoTrayIcon&) = delete;
 +  EchoTrayIcon& operator=(const EchoTrayIcon&) = delete;
 +
++  int id() const { return tray_id_; }
++  bool is_added() const { return added_; }
++
 +  bool Create();
 +  void SetTooltip(const std::string& tooltip);
 +  void SetMenu(std::vector<TrayMenuItem> items);
@@ -3369,7 +3388,7 @@ index 0000000000..1b83d71179
 +#endif  // ECHO_SHELL_BROWSER_ECHO_TRAY_AND_DIALOG_WIN_H_
 diff --git a/echo_shell/browser/echo_url_loader_factory.cc b/echo_shell/browser/echo_url_loader_factory.cc
 new file mode 100644
-index 0000000000..fa7946c0e5
+index 0000000000..ad8398677b
 --- /dev/null
 +++ b/echo_shell/browser/echo_url_loader_factory.cc
 @@ -0,0 +1,116 @@
@@ -3418,7 +3437,7 @@ index 0000000000..fa7946c0e5
 +        segment.find(':') != std::string::npos) {
 +      return false;
 +    }
-+    resolved = resolved.Append(base::UTF8ToWide(segment));
++    resolved = resolved.Append(base::FilePath::FromUTF8Unsafe(segment));
 +  }
 +
 +  if (base::DirectoryExists(resolved)) {
