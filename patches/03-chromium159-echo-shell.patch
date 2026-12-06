@@ -753,7 +753,7 @@ index 0000000000..8e96571ddf
 +#endif  // ECHO_SHELL_BROWSER_ECHO_BROWSER_MAIN_PARTS_H_
 diff --git a/echo_shell/browser/echo_browser_window.cc b/echo_shell/browser/echo_browser_window.cc
 new file mode 100644
-index 0000000000..1930a0d8fb
+index 0000000000..77c39ed850
 --- /dev/null
 +++ b/echo_shell/browser/echo_browser_window.cc
 @@ -0,0 +1,276 @@
@@ -1035,7 +1035,7 @@ index 0000000000..1930a0d8fb
 +}  // namespace echo
 diff --git a/echo_shell/browser/echo_browser_window.h b/echo_shell/browser/echo_browser_window.h
 new file mode 100644
-index 0000000000..341ec63904
+index 0000000000..7d7967b683
 --- /dev/null
 +++ b/echo_shell/browser/echo_browser_window.h
 @@ -0,0 +1,119 @@
@@ -1160,7 +1160,7 @@ index 0000000000..341ec63904
 +#endif  // ECHO_SHELL_BROWSER_ECHO_BROWSER_WINDOW_H_
 diff --git a/echo_shell/browser/echo_content_browser_client.cc b/echo_shell/browser/echo_content_browser_client.cc
 new file mode 100644
-index 0000000000..a6e5b93554
+index 0000000000..585d34afaf
 --- /dev/null
 +++ b/echo_shell/browser/echo_content_browser_client.cc
 @@ -0,0 +1,195 @@
@@ -1429,10 +1429,10 @@ index 0000000000..b6e16bba92
 +#endif  // ECHO_SHELL_BROWSER_ECHO_CONTENT_BROWSER_CLIENT_H_
 diff --git a/echo_shell/browser/echo_ipc_server.cc b/echo_shell/browser/echo_ipc_server.cc
 new file mode 100644
-index 0000000000..da842c2959
+index 0000000000..cf29615c6f
 --- /dev/null
 +++ b/echo_shell/browser/echo_ipc_server.cc
-@@ -0,0 +1,328 @@
+@@ -0,0 +1,321 @@
 +// Copyright 2026 Echo Shell Authors
 +// Use of this source code is governed by a BSD-style license.
 +
@@ -1450,6 +1450,7 @@ index 0000000000..da842c2959
 +#include "base/json/json_writer.h"
 +#include "base/logging.h"
 +#include "base/strings/utf_string_conversions.h"
++#include "base/win/access_token.h"
 +
 +namespace echo {
 +
@@ -1457,24 +1458,16 @@ index 0000000000..da842c2959
 +
 +bool CreateCurrentUserPipeSecurityDescriptor(PSECURITY_DESCRIPTOR* out_sd) {
 +  *out_sd = nullptr;
-+  DWORD needed = 0;
-+  GetTokenInformation(GetCurrentProcessToken(), TokenUser, nullptr, 0, &needed);
-+  if (needed == 0) {
++  std::optional<base::win::AccessToken> token =
++      base::win::AccessToken::FromCurrentProcess();
++  if (!token.has_value()) {
 +    return false;
 +  }
-+  std::vector<uint8_t> buffer(needed);
-+  if (!GetTokenInformation(GetCurrentProcessToken(), TokenUser, buffer.data(),
-+                           needed, &needed)) {
++  std::optional<std::wstring> sid_string = token->User().ToSddlString();
++  if (!sid_string.has_value() || sid_string->empty()) {
 +    return false;
 +  }
-+  const auto* token_user = reinterpret_cast<const TOKEN_USER*>(buffer.data());
-+  LPWSTR sid_string = nullptr;
-+  if (!ConvertSidToStringSidW(token_user->User.Sid, &sid_string) ||
-+      !sid_string) {
-+    return false;
-+  }
-+  std::wstring sddl = L"D:P(A;;GA;;;" + std::wstring(sid_string) + L")";
-+  LocalFree(sid_string);
++  std::wstring sddl = L"D:P(A;;GA;;;" + *sid_string + L")";
 +  return ConvertStringSecurityDescriptorToSecurityDescriptorW(
 +             sddl.c_str(), SDDL_REVISION_1, out_sd, nullptr) != FALSE;
 +}
@@ -1841,7 +1834,7 @@ index 0000000000..dc7e9585df
 +#endif  // ECHO_SHELL_BROWSER_ECHO_IPC_SERVER_H_
 diff --git a/echo_shell/browser/echo_shell_manager.cc b/echo_shell/browser/echo_shell_manager.cc
 new file mode 100644
-index 0000000000..d22fcc8c12
+index 0000000000..8395a7905f
 --- /dev/null
 +++ b/echo_shell/browser/echo_shell_manager.cc
 @@ -0,0 +1,690 @@
@@ -3398,7 +3391,7 @@ index 0000000000..c5de14bba2
 +};
 diff --git a/echo_shell/common/echo_switches.h b/echo_shell/common/echo_switches.h
 new file mode 100644
-index 0000000000..9c771c2f05
+index 0000000000..f508bffe4f
 --- /dev/null
 +++ b/echo_shell/common/echo_switches.h
 @@ -0,0 +1,41 @@
@@ -3502,7 +3495,7 @@ index 0000000000..5dedb523d0
 +#endif  // ECHO_SHELL_RENDERER_ECHO_CONTENT_RENDERER_CLIENT_H_
 diff --git a/echo_shell/renderer/echo_render_frame_observer.cc b/echo_shell/renderer/echo_render_frame_observer.cc
 new file mode 100644
-index 0000000000..8716bff116
+index 0000000000..58c8c8c861
 --- /dev/null
 +++ b/echo_shell/renderer/echo_render_frame_observer.cc
 @@ -0,0 +1,346 @@

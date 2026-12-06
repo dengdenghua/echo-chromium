@@ -691,10 +691,10 @@ index 0000000000..f991163351
 +#endif  // CHROME_BROWSER_EGO_EGO_CDP_BRIDGE_H_
 diff --git a/chrome/browser/ego/ego_ipc_server.cc b/chrome/browser/ego/ego_ipc_server.cc
 new file mode 100644
-index 0000000000..d1b6aee86e
+index 0000000000..c9fc4e6bef
 --- /dev/null
 +++ b/chrome/browser/ego/ego_ipc_server.cc
-@@ -0,0 +1,360 @@
+@@ -0,0 +1,354 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -717,6 +717,8 @@ index 0000000000..d1b6aee86e
 +#if BUILDFLAG(IS_WIN)
 +#include <windows.h>
 +#include <sddl.h>
++
++#include "base/win/access_token.h"
 +#endif
 +
 +namespace ego {
@@ -729,24 +731,16 @@ index 0000000000..d1b6aee86e
 +#if BUILDFLAG(IS_WIN)
 +bool CreateCurrentUserPipeSecurityDescriptor(PSECURITY_DESCRIPTOR* out_sd) {
 +  *out_sd = nullptr;
-+  DWORD needed = 0;
-+  GetTokenInformation(GetCurrentProcessToken(), TokenUser, nullptr, 0, &needed);
-+  if (needed == 0) {
++  std::optional<base::win::AccessToken> token =
++      base::win::AccessToken::FromCurrentProcess();
++  if (!token.has_value()) {
 +    return false;
 +  }
-+  std::vector<uint8_t> buffer(needed);
-+  if (!GetTokenInformation(GetCurrentProcessToken(), TokenUser, buffer.data(),
-+                           needed, &needed)) {
++  std::optional<std::wstring> sid_string = token->User().ToSddlString();
++  if (!sid_string.has_value() || sid_string->empty()) {
 +    return false;
 +  }
-+  const auto* token_user = reinterpret_cast<const TOKEN_USER*>(buffer.data());
-+  LPWSTR sid_string = nullptr;
-+  if (!ConvertSidToStringSidW(token_user->User.Sid, &sid_string) ||
-+      !sid_string) {
-+    return false;
-+  }
-+  std::wstring sddl = L"D:P(A;;GA;;;" + std::wstring(sid_string) + L")";
-+  LocalFree(sid_string);
++  std::wstring sddl = L"D:P(A;;GA;;;" + *sid_string + L")";
 +  return ConvertStringSecurityDescriptorToSecurityDescriptorW(
 +             sddl.c_str(), SDDL_REVISION_1, out_sd, nullptr) != FALSE;
 +}
